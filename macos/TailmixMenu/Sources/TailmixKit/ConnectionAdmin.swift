@@ -67,15 +67,19 @@ public enum ConnectionAdmin {
     }
 
     /// Adds the profile. tailmixd refuses to add one while it is paused, so a
-    /// paused tailmix is turned on first. With a login server the sign-in is
-    /// started there in the background; without one tailmixd offers the
-    /// sign-in link by itself.
+    /// paused tailmix is turned on first. The new connection uses the subnet
+    /// routes and the DNS routes its tailnet offers, as the Tailscale app on
+    /// a Mac does; a profile added on the command line uses none until told
+    /// to. With a login server the sign-in is started there in the
+    /// background; without one tailmixd offers the sign-in link by itself.
     public static func addCommand(cli: String, _ connection: NewConnection, tailmixIsPaused: Bool) -> String {
         var steps: [String] = []
         if tailmixIsPaused {
             steps.append("\(quoted(cli)) up")
         }
         steps.append("\(quoted(cli)) profiles add \(connection.name)")
+        steps.append("\(quoted(cli)) routes set --profile \(connection.name) --accept-all=true")
+        steps.append("\(quoted(cli)) dns routes set --profile \(connection.name) --accept-all=true")
         var command = steps.joined(separator: " && ")
         if let server = connection.loginServer {
             command += " && " + backgroundLogin(cli: cli, name: connection.name, loginServer: server)

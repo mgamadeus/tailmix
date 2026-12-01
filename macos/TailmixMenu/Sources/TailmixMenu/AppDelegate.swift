@@ -961,7 +961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     // MARK: Connections
 
     @objc private func addConnection() {
-        var information = "Give the connection a name. For a tailnet with its own login server (for example Headscale), enter the server's address; leave it empty for Tailscale. After that, sign in from the menu."
+        var information = "Give the connection a name. For a tailnet with its own login server (for example Headscale), enter the server's address; leave it empty for Tailscale. After that, sign in from the menu. The connection uses the routes and DNS names its tailnet offers."
         if model.isPaused {
             information += "\n\ntailmix is paused and is turned on first."
         }

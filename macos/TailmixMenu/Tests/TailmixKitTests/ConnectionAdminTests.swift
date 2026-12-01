@@ -35,18 +35,21 @@ import Testing
 
     @Test func addsAConnectionAtTailscale() throws {
         let command = ConnectionAdmin.addCommand(cli: Self.cli, try NewConnection(name: "work"), tailmixIsPaused: false)
-        #expect(command == "'/usr/local/bin/tailmix' profiles add work")
+        #expect(command == "'/usr/local/bin/tailmix' profiles add work"
+            + " && '/usr/local/bin/tailmix' routes set --profile work --accept-all=true && '/usr/local/bin/tailmix' dns routes set --profile work --accept-all=true")
     }
 
     @Test func turnsAPausedTailmixOnBeforeAdding() throws {
         let command = ConnectionAdmin.addCommand(cli: Self.cli, try NewConnection(name: "work"), tailmixIsPaused: true)
-        #expect(command == "'/usr/local/bin/tailmix' up && '/usr/local/bin/tailmix' profiles add work")
+        #expect(command == "'/usr/local/bin/tailmix' up && '/usr/local/bin/tailmix' profiles add work"
+            + " && '/usr/local/bin/tailmix' routes set --profile work --accept-all=true && '/usr/local/bin/tailmix' dns routes set --profile work --accept-all=true")
     }
 
     @Test func startsTheSignInAtALoginServerInTheBackground() throws {
         let connection = try NewConnection(name: "infra", loginServer: "https://headscale.example.com")
         let command = ConnectionAdmin.addCommand(cli: Self.cli, connection, tailmixIsPaused: false)
-        #expect(command == "'/usr/local/bin/tailmix' profiles add infra && "
+        #expect(command == "'/usr/local/bin/tailmix' profiles add infra"
+            + " && '/usr/local/bin/tailmix' routes set --profile infra --accept-all=true && '/usr/local/bin/tailmix' dns routes set --profile infra --accept-all=true && "
             + "{ '/usr/local/bin/tailmix' ts --profile infra login --timeout=10m --login-server='https://headscale.example.com' >/dev/null 2>&1 & }")
     }
 
