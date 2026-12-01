@@ -513,17 +513,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             let manageMenu = NSMenu()
             manageMenu.delegate = self
             manageMenu.autoenablesItems = false
+            // tailmixd changes a connection only while it is turned on.
+            let canChange = !model.isPaused
+            if !canChange {
+                let hint = NSMenuItem(title: "Turn on tailmix to change connections", action: nil, keyEquivalent: "")
+                hint.isEnabled = false
+                manageMenu.addItem(hint)
+                manageMenu.addItem(.separator())
+            }
             for row in model.profiles {
                 let connection = NSMenuItem(title: row.name, action: nil, keyEquivalent: "")
                 let connectionMenu = NSMenu()
                 connectionMenu.autoenablesItems = false
                 if row.isTailscale {
-                    connectionMenu.addItem(actionItem("Sign In Again…", #selector(signInConnection(_:)), row.name, enabled: row.isActionable))
-                    connectionMenu.addItem(actionItem("Sign Out…", #selector(signOutConnection(_:)), row.name, enabled: row.isActionable))
+                    connectionMenu.addItem(actionItem("Sign In Again…", #selector(signInConnection(_:)), row.name, enabled: row.isActionable && canChange))
+                    connectionMenu.addItem(actionItem("Sign Out…", #selector(signOutConnection(_:)), row.name, enabled: row.isActionable && canChange))
                     connectionMenu.addItem(.separator())
                 }
-                connectionMenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name))
-                connectionMenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name))
+                connectionMenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name, enabled: canChange))
+                connectionMenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name, enabled: canChange))
                 connection.submenu = connectionMenu
                 manageMenu.addItem(connection)
             }
@@ -968,6 +976,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             values = answer
             do {
                 let connection = try NewConnection(name: values[0], loginServer: values[1])
+                // Adding turns a paused tailmix on. With a warning from the
+                // daemon (another client connected, for one) that is asked
+                // for by itself, as it is in "Turn On tailmix…".
+                let warnings = warningParagraph()
+                if model.isPaused, !warnings.isEmpty,
+                   !confirm("Turn on tailmix to add \(connection.name)?",
+                            "tailmix takes over routes and DNS for its connections." + warnings, confirmTitle: "Turn On and Add") {
+                    return
+                }
                 guard let cli = tailmixCommand() else { return }
                 runAsAdministrator(
                     ConnectionAdmin.addCommand(cli: cli, connection, tailmixIsPaused: model.isPaused),
