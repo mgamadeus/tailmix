@@ -59,9 +59,44 @@ func TestSetDaemonUpRefusedBesideAnotherClient(t *testing.T) {
 		t.Fatalf("OtherClients = %v, want [utun8]", status.OtherClients)
 	}
 
-	// Turning off is never refused, and without the other client it turns on.
+	// Turning off is never refused.
 	if _, err := s.SetDaemonUp(context.Background(), false); err != nil {
 		t.Fatalf("SetDaemonUp(false): %v", err)
+	}
+}
+
+func TestConflictGuardTurnsTailmixOff(t *testing.T) {
+	s := newLifecycleTestSupervisor(t, lifecycleTestState())
+	ctx := context.Background()
+	if s.yieldToOtherClient(ctx) {
+		t.Fatal("yielded without another client")
+	}
+	s.cfg.Interfaces = otherClient
+	if !s.yieldToOtherClient(ctx) || !s.st.Down {
+		t.Fatalf("did not yield to another client: down = %v", s.st.Down)
+	}
+	status, err := s.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != "down" || status.OffReason != "other_client" {
+		t.Fatalf("status = %q, offReason = %q", status.State, status.OffReason)
+	}
+	persisted, err := s.store.Load()
+	if err != nil || !persisted.Down {
+		t.Fatalf("off state not persisted: %+v, %v", persisted.Down, err)
+	}
+
+	// Turned on with force it runs beside the other client and is left alone.
+	if _, err := s.SetDaemonUp(controlapi.WithForce(ctx), true); err != nil {
+		t.Fatalf("forced up: %v", err)
+	}
+	if s.yieldToOtherClient(ctx) || s.st.Down {
+		t.Fatal("yielded although it was turned on with force")
+	}
+	status, _ = s.Status(ctx)
+	if status.OffReason != "" {
+		t.Fatalf("offReason after turning on = %q", status.OffReason)
 	}
 }
 

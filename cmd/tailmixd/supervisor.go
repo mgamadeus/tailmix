@@ -92,6 +92,11 @@ type supervisor struct {
 	initial    map[string]runtimeProfile
 	runtimes   map[string]*managedProfile
 	lastErrors map[string]string
+	// besideOtherClient is set when tailmix was turned on with force while
+	// another Tailscale client was connected; the conflict guard then leaves
+	// it on. offReason says why tailmix turned itself off (see Status).
+	besideOtherClient bool
+	offReason         string
 	// firstLoginServer holds, per profile ID, the login server a profile was
 	// added with until its first start hands it to the node.
 	firstLoginServer map[string]string
@@ -195,6 +200,7 @@ func (s *supervisor) Run(ctx context.Context) (retErr error) {
 		go s.runUpdateLoop(s.ctx)
 	}
 	go s.runLocationLoop(s.ctx)
+	go s.runConflictGuard(s.ctx)
 
 	defer func() {
 		retErr = errors.Join(retErr, s.close())
@@ -238,7 +244,60 @@ func (s *supervisor) Run(ctx context.Context) (retErr error) {
 	}
 }
 
-func (s *supervisor) SetDaemonUp(_ context.Context, up bool) (controlapi.DaemonState, error) {
+func (s *supervisor) otherClientsLocked() []string {
+	ownTUN := ""
+	if s.host != nil {
+		ownTUN = s.host.Name()
+	}
+	return otherTailscaleClients(ownTUN, s.cfg.Interfaces)
+}
+
+// conflictGuardInterval is how often a running tailmix looks for another
+// connected Tailscale client.
+const conflictGuardInterval = 3 * time.Second
+
+// runConflictGuard turns tailmix off when another Tailscale client connects
+// while it is on, and at start when one already is. Two clients fight over
+// routes and DNS; the one that gets out of the way is tailmix. It stays off,
+// across restarts, until it is turned on again.
+func (s *supervisor) runConflictGuard(ctx context.Context) {
+	ticker := time.NewTicker(conflictGuardInterval)
+	defer ticker.Stop()
+	for {
+		s.yieldToOtherClient(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// yieldToOtherClient turns tailmix off if it is on beside another Tailscale
+// client it was not told to run beside. It reports whether it did.
+func (s *supervisor) yieldToOtherClient(ctx context.Context) bool {
+	s.mu.Lock()
+	var others []string
+	if !s.st.Down && !s.besideOtherClient {
+		others = s.otherClientsLocked()
+	}
+	s.mu.Unlock()
+	if len(others) == 0 {
+		return false
+	}
+	fmt.Fprintf(s.cfg.Stderr, "another Tailscale client is connected on %s; turning tailmix off\n", strings.Join(others, ", "))
+	if _, err := s.SetDaemonUp(ctx, false); err != nil {
+		fmt.Fprintf(s.cfg.Stderr, "turning tailmix off: %v\n", err)
+	}
+	s.mu.Lock()
+	if s.st.Down {
+		s.offReason = "other_client"
+	}
+	s.mu.Unlock()
+	return true
+}
+
+func (s *supervisor) SetDaemonUp(ctx context.Context, up bool) (controlapi.DaemonState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -246,14 +305,18 @@ func (s *supervisor) SetDaemonUp(_ context.Context, up bool) (controlapi.DaemonS
 	// the host's connectivity with them, so tailmix does not turn on beside
 	// another one. Turning off is always allowed.
 	if up && s.st.Down {
-		ownTUN := ""
-		if s.host != nil {
-			ownTUN = s.host.Name()
+		if others := s.otherClientsLocked(); len(others) != 0 {
+			if !controlapi.Forced(ctx) {
+				return s.daemonStateLocked(), controlapi.NewError("other_client_connected",
+					"another Tailscale client is connected on %s; disconnect it before turning tailmix on", strings.Join(others, ", "))
+			}
+			s.besideOtherClient = true
 		}
-		if others := otherTailscaleClients(ownTUN, s.cfg.Interfaces); len(others) != 0 {
-			return s.daemonStateLocked(), controlapi.NewError("other_client_connected",
-				"another Tailscale client is connected on %s; disconnect it before turning tailmix on", strings.Join(others, ", "))
-		}
+	}
+	if up {
+		s.offReason = ""
+	} else {
+		s.besideOtherClient = false
 	}
 
 	wantDown := !up

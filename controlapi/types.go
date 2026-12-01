@@ -172,7 +172,10 @@ type Status struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// OtherClients names the interfaces on which another Tailscale client is
 	// connected. tailmix does not turn on beside one.
-	OtherClients  []string      `json:"otherClients,omitempty"`
+	OtherClients []string `json:"otherClients,omitempty"`
+	// OffReason says why tailmix is off when it turned itself off:
+	// "other_client" after another Tailscale client connected.
+	OffReason     string        `json:"offReason,omitempty"`
 	Profiles      []Profile     `json:"profiles"`
 	IPRoutes      IPRoutes      `json:"ipRoutes"`
 	ExitNodes     ExitNodes     `json:"exitNodes"`

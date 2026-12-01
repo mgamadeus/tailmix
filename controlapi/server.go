@@ -164,7 +164,11 @@ func Handler(backend Backend) http.Handler {
 	for _, action := range []string{"up", "down"} {
 		action := action
 		mux.HandleFunc("POST /v1/"+action, func(w http.ResponseWriter, r *http.Request) {
-			result, err := backend.SetDaemonUp(r.Context(), action == "up")
+			ctx := r.Context()
+			if action == "up" && r.URL.Query().Get("force") == "1" {
+				ctx = WithForce(ctx)
+			}
+			result, err := backend.SetDaemonUp(ctx, action == "up")
 			writeResult(w, result, err)
 		})
 	}
@@ -426,6 +430,21 @@ func Handler(backend Backend) http.Handler {
 		writeResult(w, result, err)
 	})
 	return mux
+}
+
+type forceContextKey struct{}
+
+// WithForce marks a request to turn tailmix on as one that insists: the
+// caller knows another Tailscale client is connected and wants tailmix on
+// beside it (POST /v1/up?force=1).
+func WithForce(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forceContextKey{}, true)
+}
+
+// Forced reports whether WithForce marked the context.
+func Forced(ctx context.Context) bool {
+	forced, _ := ctx.Value(forceContextKey{}).(bool)
+	return forced
 }
 
 // SignInBackend is implemented by a backend that can start a profile's

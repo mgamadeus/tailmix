@@ -41,6 +41,7 @@ func (s *supervisor) Status(_ context.Context) (controlapi.Status, error) {
 		State:         s.daemonStateLocked().State,
 		Warnings:      tailscaleConflictWarnings(ownTUN, s.cfg.Interfaces),
 		OtherClients:  otherTailscaleClients(ownTUN, s.cfg.Interfaces),
+		OffReason:     s.offReason,
 		Profiles:      s.listProfilesLocked(false).Profiles,
 		IPRoutes:      ipRoutes,
 		ExitNodes:     exitNodes,
