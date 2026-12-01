@@ -36,8 +36,8 @@ import Testing
 
 @Suite struct LoginServerCheckTests {
     @Test func asksTheServerForItsKey() {
-        #expect(LoginServerCheck.keyURL("https://vpn.example.com")?.absoluteString == "https://vpn.example.com/key?v=100")
-        #expect(LoginServerCheck.keyURL("https://vpn.example.com:8443/base/")?.absoluteString == "https://vpn.example.com:8443/base/key?v=100")
+        #expect(LoginServerCheck.keyURL("https://vpn.example.com")?.absoluteString == "https://vpn.example.com/key?v=148")
+        #expect(LoginServerCheck.keyURL("https://vpn.example.com:8443/base/")?.absoluteString == "https://vpn.example.com:8443/base/key?v=148")
         #expect(LoginServerCheck.keyURL("not a url") == nil)
     }
 

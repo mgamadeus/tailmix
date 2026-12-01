@@ -42,8 +42,12 @@ public enum ConnectionNaming {
 /// it: every Tailscale-compatible coordination server (Headscale included)
 /// publishes its key at /key.
 public enum LoginServerCheck {
-    /// The capability version sent with the question; any current one does.
-    static let capabilityVersion = 100
+    /// The capability version sent with the question: the one tailmixd's own
+    /// Tailscale engine speaks (tailcfg.CurrentCapabilityVersion; a Go test
+    /// keeps the two equal). A server refuses versions older than it still
+    /// supports — Headscale 0.29 answers 400 below 113 — and a server that
+    /// refuses this one could not be joined either.
+    static let capabilityVersion = 148
 
     public static func keyURL(_ loginServer: String) -> URL? {
         guard var components = URLComponents(string: loginServer), components.host?.isEmpty == false else { return nil }
