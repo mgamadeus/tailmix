@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-repo=${TAILMIX_REPOSITORY:-maisem/tailmix}
+repo=${TAILMIX_REPOSITORY:-mgamadeus/tailmix}
 version=
 archive=
 destdir=${DESTDIR:-}

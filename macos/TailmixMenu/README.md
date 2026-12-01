@@ -95,8 +95,10 @@ CODESIGN_IDENTITY="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=name 
 
 `NOTARY_PROFILE` names credentials stored once with
 `xcrun notarytool store-credentials`. The result is
-`dist/release/tailmix-<version>-macos.zip`: unpack it, move `tailmix.app` to
-Applications and open it.
+`dist/release/tailmix-macos.zip`: unpack it, move `tailmix.app` to
+Applications and open it. The script's head shows how to publish it as a
+release; the newest one is always at
+<https://github.com/mgamadeus/tailmix/releases/latest/download/tailmix-macos.zip>.
 
 Tick **Open tailmix at login** in **Settings…** to start it automatically.
 

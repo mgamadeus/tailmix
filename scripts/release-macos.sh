@@ -5,8 +5,11 @@
 # CODESIGN_IDENTITY names an identity in the keychain (security find-identity -v -p codesigning). NOTARY_PROFILE names
 # credentials for the notary service, stored once with: xcrun notarytool store-credentials name
 # Without NOTARY_PROFILE the app is signed but not submitted: another Mac refuses to open it.
-# Result in dist/release: tailmix-<version>-macos.zip (unpack, move tailmix.app to Applications, open it: it installs
-# the service itself), the two service archives for scripts/install.sh, and checksums.txt.
+# Result in dist/release: tailmix-macos.zip (unpack, move tailmix.app to Applications, open it: it installs the service
+# itself), the two service archives for scripts/install.sh and "tailmix update", and checksums.txt. Published as a
+# release, the zip has one address for every version: …/releases/latest/download/tailmix-macos.zip
+#   gh release create "$version" --target "$(git rev-parse HEAD)" --title "tailmix $version" dist/release/tailmix-macos.zip \
+#     dist/release/tailmix_darwin_arm64.tar.gz dist/release/tailmix_darwin_amd64.tar.gz dist/release/checksums.txt
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || { echo "macOS only" >&2; exit 1; }
@@ -58,7 +61,7 @@ else
 	echo "NOTARY_PROFILE is not set: signed, not checked by Apple; another Mac refuses to open this build" >&2
 fi
 
-zip="tailmix-$version-macos.zip"
+zip=tailmix-macos.zip
 ditto -c -k --keepParent "$app" "$out/$zip"
 (cd "$out" && shasum -a 256 "$zip" tailmix_darwin_arm64.tar.gz tailmix_darwin_amd64.tar.gz > checksums.txt)
 rm -rf "$out/pack-arm64" "$out/pack-amd64"

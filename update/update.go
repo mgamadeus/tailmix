@@ -24,7 +24,8 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-const defaultAPIURL = "https://api.github.com/repos/maisem/tailmix/releases/latest"
+// The releases of this fork: it carries the menu bar app, which upstream's releases do not.
+const defaultAPIURL = "https://api.github.com/repos/mgamadeus/tailmix/releases/latest"
 
 type HTTPDoer interface {
 	Do(*http.Request) (*http.Response, error)
