@@ -282,19 +282,24 @@ public struct Status: Equatable, Decodable {
     /// "up" or "down".
     public var state: String
     public var profiles: [Profile]
+    /// What the daemon wants the user to know, such as another Tailscale
+    /// client being connected.
+    public var warnings: [String]
 
-    public init(state: String = "up", profiles: [Profile] = []) {
+    public init(state: String = "up", profiles: [Profile] = [], warnings: [String] = []) {
         self.state = state
         self.profiles = profiles
+        self.warnings = warnings
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
         profiles = try c.decodeIfPresent([Profile].self, forKey: .profiles) ?? []
+        warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
     }
 
-    private enum CodingKeys: String, CodingKey { case state, profiles }
+    private enum CodingKeys: String, CodingKey { case state, profiles, warnings }
 }
 
 public struct Operator: Equatable, Decodable {

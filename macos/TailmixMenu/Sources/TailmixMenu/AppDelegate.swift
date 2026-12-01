@@ -439,7 +439,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     ?? "Connecting profiles and choosing exit nodes requires administrator approval once."
                 menu.addItem(allow)
             }
+            addWarnings()
             addProfiles()
+            addConnectionManagement()
             addExitNodes()
         }
 
@@ -462,7 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private func addProfiles() {
         menu.addItem(.separator())
         if model.profiles.isEmpty {
-            menu.addItem(disabledItem("Add one with: sudo tailmix profiles add <name>", indent: 1))
+            menu.addItem(disabledItem("No connections yet", indent: 1))
             return
         }
         for row in model.profiles {
@@ -483,6 +485,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 menu.addItem(profileStatusItem(status, for: row))
             }
         }
+    }
+
+    /// The daemon's warnings (for example another Tailscale client being
+    /// connected), each on its own amber line under the header.
+    private func addWarnings() {
+        for warning in model.warnings {
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            let font = NSFont.menuFont(ofSize: NSFont.smallSystemFontSize)
+            item.view = MenuTextView(NSAttributedString(
+                string: Self.truncated(warning, limit: 110),
+                attributes: [.font: font, .foregroundColor: NSColor.systemOrange]))
+            item.toolTip = warning
+            menu.addItem(item)
+        }
+    }
+
+    /// Adding, renaming, signing out and removing connections and turning
+    /// tailmix on or off. tailmixd accepts these from root only, so each one
+    /// asks for an administrator password.
+    private func addConnectionManagement() {
+        menu.addItem(.separator())
+        menu.addItem(actionItem("Add Connection…", #selector(addConnection)))
+
+        if !model.profiles.isEmpty {
+            let manage = NSMenuItem(title: "Manage Connections", action: nil, keyEquivalent: "")
+            let manageMenu = NSMenu()
+            manageMenu.delegate = self
+            manageMenu.autoenablesItems = false
+            for row in model.profiles {
+                let connection = NSMenuItem(title: row.name, action: nil, keyEquivalent: "")
+                let connectionMenu = NSMenu()
+                connectionMenu.autoenablesItems = false
+                if row.isTailscale {
+                    connectionMenu.addItem(actionItem("Sign In Again…", #selector(signInConnection(_:)), row.name, enabled: row.isActionable))
+                    connectionMenu.addItem(actionItem("Sign Out…", #selector(signOutConnection(_:)), row.name, enabled: row.isActionable))
+                    connectionMenu.addItem(.separator())
+                }
+                connectionMenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name))
+                connectionMenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name))
+                connection.submenu = connectionMenu
+                manageMenu.addItem(connection)
+            }
+            manage.submenu = manageMenu
+            menu.addItem(manage)
+        }
+
+        menu.addItem(actionItem(model.isPaused ? "Turn On tailmix…" : "Pause tailmix…", #selector(toggleRunning)))
+    }
+
+    private func actionItem(_ title: String, _ action: Selector, _ represented: Any? = nil, enabled: Bool = true) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.representedObject = represented
+        item.isEnabled = enabled && !busy
+        return item
     }
 
     /// A profile's second row: opens the login link, opens a submenu, or is
@@ -891,6 +948,189 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         } else {
             statusItem.button?.performClick(nil)
         }
+    }
+
+    // MARK: Connections
+
+    @objc private func addConnection() {
+        var information = "Give the connection a name. For a tailnet with its own login server (for example Headscale), enter the server's address; leave it empty for Tailscale. After that, sign in from the menu."
+        if model.isPaused {
+            information += "\n\ntailmix is paused and is turned on first."
+        }
+        information += warningParagraph()
+        var values = ["", ""]
+        while true {
+            guard let answer = promptFields(
+                title: "Add Connection", information: information,
+                fields: [("Name", "work", values[0]), ("Login server", "https://… (empty for Tailscale)", values[1])],
+                confirmTitle: "Add")
+            else { return }
+            values = answer
+            do {
+                let connection = try NewConnection(name: values[0], loginServer: values[1])
+                guard let cli = tailmixCommand() else { return }
+                runAsAdministrator(
+                    ConnectionAdmin.addCommand(cli: cli, connection, tailmixIsPaused: model.isPaused),
+                    failureTitle: "Could not add \(connection.name)")
+                return
+            } catch {
+                showError("Check the connection", error)
+            }
+        }
+    }
+
+    @objc private func signInConnection(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        var values = [""]
+        while true {
+            guard let answer = promptFields(
+                title: "Sign In to \(name)",
+                information: "Starts a new sign-in; the link appears in the menu. Enter a login server only to change it; empty keeps the one this connection uses.",
+                fields: [("Login server", "https://… (empty keeps the current one)", values[0])],
+                confirmTitle: "Sign In")
+            else { return }
+            values = answer
+            do {
+                guard let cli = tailmixCommand() else { return }
+                runAsAdministrator(
+                    try ConnectionAdmin.loginCommand(cli: cli, name: name, loginServer: values[0]),
+                    failureTitle: "Could not start the sign-in for \(name)")
+                return
+            } catch {
+                showError("Check the login server", error)
+            }
+        }
+    }
+
+    @objc private func signOutConnection(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              confirm("Sign out of \(name)?", "The connection stays in the list. To use it again, sign in again.", confirmTitle: "Sign Out"),
+              let cli = tailmixCommand(), let command = try? ConnectionAdmin.logoutCommand(cli: cli, name: name)
+        else { return }
+        runAsAdministrator(command, failureTitle: "Could not sign out of \(name)")
+    }
+
+    @objc private func renameConnection(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        var values = [name]
+        while true {
+            guard let answer = promptFields(
+                title: "Rename \(name)", information: "The connection keeps its sign-in and settings.",
+                fields: [("New name", name, values[0])], confirmTitle: "Rename")
+            else { return }
+            values = answer
+            do {
+                guard let cli = tailmixCommand() else { return }
+                let command = try ConnectionAdmin.renameCommand(cli: cli, from: name, to: values[0])
+                runAsAdministrator(command, failureTitle: "Could not rename \(name)")
+                return
+            } catch {
+                showError("Check the name", error)
+            }
+        }
+    }
+
+    @objc private func removeConnection(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              confirm("Remove \(name)?", "The connection is disconnected and taken off the list. Its sign-in is kept on this Mac: adding a connection with the same name brings it back.", confirmTitle: "Remove"),
+              let cli = tailmixCommand(), let command = try? ConnectionAdmin.removeCommand(cli: cli, name: name)
+        else { return }
+        runAsAdministrator(command, failureTitle: "Could not remove \(name)")
+    }
+
+    @objc private func toggleRunning() {
+        let turnOn = model.isPaused
+        if turnOn {
+            let warnings = warningParagraph()
+            if !warnings.isEmpty,
+               !confirm("Turn on tailmix?", "tailmix takes over routes and DNS for its connections." + warnings, confirmTitle: "Turn On") {
+                return
+            }
+        } else if !confirm("Pause tailmix?", "Every connection is disconnected until tailmix is turned on again.", confirmTitle: "Pause") {
+            return
+        }
+        guard let cli = tailmixCommand() else { return }
+        runAsAdministrator(
+            ConnectionAdmin.runningCommand(cli: cli, on: turnOn),
+            failureTitle: turnOn ? "Could not turn on tailmix" : "Could not pause tailmix")
+    }
+
+    /// The daemon's warnings as a paragraph for a dialog; empty when there are none.
+    private func warningParagraph() -> String {
+        model.warnings.isEmpty ? "" : "\n\n" + model.warnings.map { "Warning: \($0)" }.joined(separator: "\n")
+    }
+
+    private func tailmixCommand() -> String? {
+        let candidates = ["/usr/local/bin/tailmix", "/opt/homebrew/bin/tailmix"]
+        guard let cli = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            showError("Could not find the tailmix command",
+                      TransportError("Looked in \(candidates.joined(separator: " and "))."))
+            return nil
+        }
+        return cli
+    }
+
+    /// Runs a tailmix command behind the administrator prompt, then shows the
+    /// new state. A cancelled prompt (-128) is not an error.
+    private func runAsAdministrator(_ command: String, failureTitle: String) {
+        var errorInfo: NSDictionary?
+        NSApp.activate(ignoringOtherApps: true)
+        NSAppleScript(source: ConnectionAdmin.appleScript(for: command))?.executeAndReturnError(&errorInfo)
+        if let errorInfo, (errorInfo[NSAppleScript.errorNumber] as? Int) != -128 {
+            let message = errorInfo[NSAppleScript.errorMessage] as? String ?? "unknown error"
+            showError(failureTitle, TransportError(message))
+        }
+        refreshNow()
+        rebuildMenu()
+    }
+
+    private func confirm(_ title: String, _ information: String, confirmTitle: String) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = information
+        alert.addButton(withTitle: confirmTitle)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// A dialog with one labelled text field per entry; nil when cancelled.
+    private func promptFields(title: String, information: String, fields: [(label: String, placeholder: String, value: String)],
+                              confirmTitle: String) -> [String]? {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = information
+        alert.addButton(withTitle: confirmTitle)
+        alert.addButton(withTitle: "Cancel")
+
+        let width: CGFloat = 320
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        var inputs: [NSTextField] = []
+        for field in fields {
+            let label = NSTextField(labelWithString: field.label)
+            label.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+            label.textColor = .secondaryLabelColor
+            let input = NSTextField(string: field.value)
+            input.placeholderString = field.placeholder
+            input.translatesAutoresizingMaskIntoConstraints = false
+            input.widthAnchor.constraint(equalToConstant: width).isActive = true
+            stack.addArrangedSubview(label)
+            stack.addArrangedSubview(input)
+            stack.setCustomSpacing(10, after: input)
+            inputs.append(input)
+        }
+        stack.layoutSubtreeIfNeeded()
+        // A label, its field and the gap below: never less than that per entry.
+        let height = max(stack.fittingSize.height, CGFloat(fields.count) * 50)
+        stack.frame = NSRect(origin: .zero, size: NSSize(width: width, height: height))
+        alert.accessoryView = stack
+        alert.window.initialFirstResponder = inputs.first
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return inputs.map(\.stringValue)
     }
 
     // MARK: Operator

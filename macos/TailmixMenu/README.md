@@ -9,7 +9,14 @@ A macOS menu bar app for tailmix. From the menu bar you can:
 - pick an exit node from the **Exit Node** submenu, grouped by profile and, for
   nodes that report a location such as Mullvad, by country and city;
 - turn the exit node off with **None** and back on with **Last used**;
-- open a profile's login page when it needs a login.
+- open a profile's login page when it needs a login;
+- add a connection with **Add Connection…** (a name and, for a tailnet with its
+  own coordination server such as Headscale, the login server's address);
+- sign in again, sign out, rename or remove a connection under
+  **Manage Connections**;
+- turn tailmix on or off with **Turn On tailmix…** and **Pause tailmix…**;
+- read the daemon's warnings (for example another Tailscale client being
+  connected) under the header.
 
 A small amber dot on a profile's badge means its key expires within 3 days;
 a larger amber dot with "!" means the profile needs you to sign in. Its second
@@ -50,6 +57,13 @@ Choose **Settings › Open at Login** in the menu to start it automatically.
 Anyone can read tailmix's state. Changes need root, except for those made by
 one *operator* user. The operator may connect and disconnect profiles and
 select or clear the exit node; everything else still needs `sudo`.
+
+Adding, renaming, signing out and removing a connection and turning tailmix on
+or off are not operator actions: the app runs the `tailmix` command for them
+and macOS asks for an administrator password each time. Adding a connection
+while tailmix is paused turns it on first, because tailmixd adds profiles only
+while it is up. Removing keeps the profile's state on disk, as
+`tailmix profiles remove` without `--purge` does.
 
 The first time you use the app, choose **Allow <you> to Control tailmix…** and
 enter an administrator password. This runs `tailmix operator set <your uid>`.

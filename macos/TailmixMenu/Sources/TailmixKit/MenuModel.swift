@@ -123,6 +123,8 @@ public struct ProfileRow: Equatable {
     public var location: LocationRow?
     /// The second row; nil when the profile is off and has no error.
     public var status: ProfileStatus?
+    /// False for a raw WireGuard profile, which has no sign-in.
+    public var isTailscale: Bool = true
 }
 
 public struct ExitNodeChoice: Equatable {
@@ -186,6 +188,11 @@ public struct MenuModel: Equatable {
     /// Set when this user must be made the operator before making changes.
     public var needsOperator: Bool
     public var operatorName: String?
+    /// tailmix is down: no profile runs and none can be added until it is
+    /// turned on.
+    public var isPaused: Bool = false
+    /// The daemon's warnings, shown at the top of the menu.
+    public var warnings: [String] = []
 
     /// How long before a connected profile's key expires that it counts as
     /// expiring soon.
@@ -243,7 +250,8 @@ public struct MenuModel: Equatable {
         return MenuModel(
             header: MenuHeader(title: "tailmix", status: status), icon: icon, isDaemonReachable: true, profiles: profiles,
             exitNode: exitNodeSection(snapshot, remembered: remembered, paused: paused),
-            needsOperator: needsOperator, operatorName: operatorName)
+            needsOperator: needsOperator, operatorName: operatorName,
+            isPaused: paused, warnings: snapshot.status.warnings)
     }
 
     /// Whether a connected profile's node key expires after now and within
@@ -295,7 +303,8 @@ public struct MenuModel: Equatable {
             loginURL: loginURL, waitingForLogin: needsLogin && loginURL == nil,
             errorMessage: profile.lastError.isEmpty ? nil : profile.lastError,
             location: location,
-            status: profileStatus(profile, loginURL: loginURL, location: location, now: now, locale: locale, timeZone: timeZone))
+            status: profileStatus(profile, loginURL: loginURL, location: location, now: now, locale: locale, timeZone: timeZone),
+            isTailscale: profile.kind.isEmpty || profile.kind == "tailscale")
     }
 
     /// A profile's second row. The first matching rule wins: an error, then
