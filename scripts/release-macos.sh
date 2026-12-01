@@ -8,8 +8,10 @@
 # Result in dist/release: tailmix-macos.zip (unpack, move tailmix.app to Applications, open it: it installs the service
 # itself), the two service archives for scripts/install.sh and "tailmix update", and checksums.txt. Published as a
 # release, the zip has one address for every version: …/releases/latest/download/tailmix-macos.zip
-#   gh release create "$version" --target "$(git rev-parse HEAD)" --title "tailmix $version" dist/release/tailmix-macos.zip \
-#     dist/release/tailmix_darwin_arm64.tar.gz dist/release/tailmix_darwin_amd64.tar.gz dist/release/checksums.txt
+#   gh release create "$version" --repo mgamadeus/tailmix --target "$(git rev-parse HEAD)" --title "tailmix $version" \
+#     dist/release/tailmix-macos.zip dist/release/tailmix_darwin_arm64.tar.gz dist/release/tailmix_darwin_amd64.tar.gz \
+#     dist/release/checksums.txt
+# Every step before and after, and what must be checked: docs/fork.md, "Release".
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || { echo "macOS only" >&2; exit 1; }

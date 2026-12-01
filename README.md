@@ -6,6 +6,13 @@ node, and DNS each one provides.
 
 Website: <https://tailmix.net>
 
+> **This branch is the fork [`mgamadeus/tailmix`](https://github.com/mgamadeus/tailmix).** It adds a menu bar app
+> for macOS that installs the service, adds and manages connections without a terminal, and updates itself:
+> [download](https://github.com/mgamadeus/tailmix/releases/latest/download/tailmix-macos.zip), unpack, move tailmix
+> to Applications, open it. What the fork changes and how it is developed and released:
+> [docs/fork.md](docs/fork.md). The rest of this page is upstream's and describes the command line; its installer
+> (`tailmix.net/install.sh`) installs upstream's release, without the app.
+
 tailmix is an independent project and is not affiliated with, sponsored by, or
 endorsed by Tailscale Inc. Tailscale is a registered trademark of Tailscale
 Inc.

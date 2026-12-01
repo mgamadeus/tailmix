@@ -69,7 +69,8 @@ and reads the state every few seconds and each time the menu opens.
 ## Requirements
 
 - macOS 13 or newer
-- tailmix installed and running (see the main README)
+- the tailmix service: an app from a release or from `scripts/local-build.sh` carries it and installs it at
+  its first start; an app built with `make macos-app` alone does not (install the service as the main README says)
 - Swift 5.9 or newer, from Xcode or the Command Line Tools, to build it
 
 ## Build and install
@@ -96,8 +97,8 @@ CODESIGN_IDENTITY="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=name 
 `NOTARY_PROFILE` names credentials stored once with
 `xcrun notarytool store-credentials`. The result is
 `dist/release/tailmix-macos.zip`: unpack it, move `tailmix.app` to
-Applications and open it. The script's head shows how to publish it as a
-release; the newest one is always at
+Applications and open it. Every step of a release, and what has
+to be checked before and after: [docs/fork.md](../../docs/fork.md). The newest release is always at
 <https://github.com/mgamadeus/tailmix/releases/latest/download/tailmix-macos.zip>.
 
 Tick **Open tailmix at login** in **Settings…** to start it automatically.

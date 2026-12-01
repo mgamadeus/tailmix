@@ -3,3 +3,5 @@
 /dist/
 *.test
 .DS_Store
+# One person's and one machine's values (docs/fork.md); never committed.
+CLAUDE.local.md

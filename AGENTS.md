@@ -48,3 +48,18 @@ repository and exact commit, identifies the upstream module version and source
 path when applicable, explains why the fork exists, and summarizes the
 behavioral differences carried by tailmix. Keep a machine-readable `UPSTREAM`
 record beside the README.
+
+## This fork
+
+This checkout is the fork `mgamadeus/tailmix`, branch `app`: the menu bar app, its signed releases and its own
+update. [docs/fork.md](docs/fork.md) is the whole process — layout, the rules the app is built to, development,
+tests, release, update, signing, taking in upstream, what has not been tried — and says how upstream's rules above
+apply here. Read it before any work and follow it. Stay on `app`.
+
+Values of the person and the machine that build the releases (signing identity, notary profile, where its key is
+kept, the state of that Mac, who uses the app, the history, what is open) are in `CLAUDE.local.md` in the
+repository's root. Git ignores it and nothing from it goes into a commit or any public text.
+
+Keep both true. After every operation — a change of behaviour that was committed, a build that was installed or
+published, a change on the Mac, in an account or on GitHub, a decision of the owner, an attempt that failed — add
+a line to the history in `CLAUDE.local.md`; when a fact in either file stops being true, correct the line.
