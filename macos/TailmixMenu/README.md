@@ -52,6 +52,17 @@ Mac that built it. To run it on another Mac, sign it with your own identity:
 
 Choose **Settings › Open at Login** in the menu to start it automatically.
 
+## The service
+
+Built with `scripts/local-build.sh`, the app carries the tailmix service
+(`tailmixd`, the `tailmix` command and the installer) in
+`Contents/Resources/service`. On a Mac without the service it offers to
+install it at its first start; later the menu shows **Repair tailmix
+Service…** when the service does not answer and **Update tailmix Service
+to …** when it runs another version than the app carries. Each asks for an
+administrator password. A first install starts paused and makes the user the
+operator; an update keeps connections, settings and operator.
+
 ## Permissions
 
 Anyone can read tailmix's state. Changes need root, except for those made by

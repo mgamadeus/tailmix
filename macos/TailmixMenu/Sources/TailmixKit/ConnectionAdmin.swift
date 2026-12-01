@@ -143,7 +143,7 @@ public enum ConnectionAdmin {
 
     /// Single quotes around a value. The command path is fixed, the login
     /// server is checked before; neither comes unchecked from input.
-    private static func quoted(_ path: String) -> String {
+    static func quoted(_ path: String) -> String {
         "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

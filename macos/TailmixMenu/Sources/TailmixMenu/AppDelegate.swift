@@ -260,7 +260,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         // titles start at the edge. MenuMetrics.leadingInset assumes this.
         menu.showsStateColumn = false
         statusItem.menu = menu
+        installedServiceVersion = readInstalledServiceVersion()
         refreshNow()
+        if serviceNeed == .install {
+            // A first start on this Mac: offer the service without a search through the menu.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.installService() } }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: Self.backgroundRefreshInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshInBackground() }
         }
@@ -427,10 +432,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if !model.isDaemonReachable {
             if let lastError, !(lastError is TransportError) {
                 menu.addItem(disabledItem("\(lastError)", indent: 1))
-            } else {
+            } else if serviceNeed == .none {
                 menu.addItem(disabledItem("Start it with: sudo launchctl kickstart system/io.github.maisem.tailmixd", indent: 1))
             }
+            addServiceItem()
         } else {
+            addServiceItem()
             if model.needsOperator {
                 menu.addItem(.separator())
                 let allow = NSMenuItem(title: "Allow \(NSUserName()) to Control tailmix…", action: #selector(authorizeOperator), keyEquivalent: "")
@@ -1102,6 +1109,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// The daemon's warnings as a paragraph for a dialog; empty when there are none.
     private func warningParagraph() -> String {
         model.warnings.isEmpty ? "" : "\n\n" + model.warnings.map { "Warning: \($0)" }.joined(separator: "\n")
+    }
+
+    // MARK: Service
+
+    /// What "tailmix version" of the installed command says; nil without one.
+    private var installedServiceVersion: String?
+
+    private var serviceNeed: ServiceInstaller.Need {
+        ServiceInstaller.need(
+            bundled: ServiceInstaller.bundledVersion(resources: Bundle.main.resourceURL),
+            installed: installedServiceVersion,
+            commandExists: FileManager.default.isExecutableFile(atPath: Self.tailmixCommandPath),
+            reachable: model.isDaemonReachable)
+    }
+
+    private func readInstalledServiceVersion() -> String? {
+        let path = Self.tailmixCommandPath
+        guard FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = ["version"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return ServiceInstaller.parseVersion(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Install, Repair or Update, whichever the service on this Mac needs.
+    private func addServiceItem() {
+        let title: String
+        switch serviceNeed {
+        case .none: return
+        case .install: title = "Install tailmix Service…"
+        case .repair: title = "Repair tailmix Service…"
+        case .update(_, let bundled): title = "Update tailmix Service to \(bundled)…"
+        }
+        menu.addItem(.separator())
+        menu.addItem(actionItem(title, #selector(installService)))
+    }
+
+    @objc private func installService() {
+        guard let script = ServiceInstaller.installScript(resources: Bundle.main.resourceURL) else { return }
+        let question: (title: String, text: String, button: String)
+        switch serviceNeed {
+        case .none: return
+        case .install:
+            question = ("Install the tailmix service?",
+                        "tailmix keeps its connections in a background service. Installing it asks for an administrator password once. It starts paused: nothing changes on this Mac until you add a connection.",
+                        "Install")
+        case .repair:
+            question = ("Repair the tailmix service?",
+                        "The service is installed but does not answer. It is installed again and started; connections and settings are kept.",
+                        "Repair")
+        case .update(let installed, let bundled):
+            question = ("Update the tailmix service?",
+                        "The service runs \(installed), this app carries \(bundled). Connections are interrupted for a few seconds and come back by themselves.",
+                        "Update")
+        }
+        guard confirm(question.title, question.text, confirmTitle: question.button) else { return }
+        runAsAdministrator(ServiceInstaller.installCommand(script: script, uid: getuid()),
+                           failureTitle: "Could not install the tailmix service")
+        installedServiceVersion = readInstalledServiceVersion()
+        refreshNow()
+        rebuildMenu()
     }
 
     /// The tailmix command the administrator prompt runs: only the link the
