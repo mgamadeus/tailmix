@@ -71,6 +71,19 @@ func isTailscaleNodeAddr(prefix netip.Prefix) bool {
 	return tailscaleCGNAT.Contains(addr) && prefix.Bits() == 32
 }
 
+// otherTailscaleClients returns the interfaces on which another Tailscale
+// client is connected; nil when none is, or when interfaces cannot be listed.
+func otherTailscaleClients(own string, list func() ([]interfaceAddrs, error)) []string {
+	if list == nil {
+		return nil
+	}
+	ifaces, err := list()
+	if err != nil {
+		return nil
+	}
+	return otherTailscaleInterfaces(own, ifaces)
+}
+
 // tailscaleConflictWarnings reports another connected Tailscale client. It
 // names only the interface, never its addresses.
 func tailscaleConflictWarnings(own string, list func() ([]interfaceAddrs, error)) []string {

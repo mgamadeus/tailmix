@@ -2,6 +2,7 @@ package profile
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -29,11 +30,15 @@ type TSNetConfig struct {
 	Dir            string
 	AuthKey        string
 	MagicDNSSuffix string
-	UserLogf       logger.Logf
-	Logf           logger.Logf
-	LogUpload      bool
-	LogUploadURL   string
-	Tun            tun.Device
+	// ControlURL is the coordination server for this start. The node keeps it
+	// in its own preferences, so it is given once, when a profile is added;
+	// empty keeps what the node has.
+	ControlURL   string
+	UserLogf     logger.Logf
+	Logf         logger.Logf
+	LogUpload    bool
+	LogUploadURL string
+	Tun          tun.Device
 }
 
 type TSNetEngine struct {
@@ -58,6 +63,7 @@ func (e *TSNetEngine) Start(ctx context.Context) error {
 		LogUpload:         e.cfg.LogUpload,
 		LogUploadURL:      e.cfg.LogUploadURL,
 		AuthKey:           e.cfg.AuthKey,
+		ControlURL:        e.cfg.ControlURL,
 		DisableAuthKeyEnv: true,
 		Tun:               e.cfg.Tun,
 	}
@@ -171,6 +177,18 @@ func (e *TSNetEngine) WatchUpdates(ctx context.Context, notify func()) error {
 			notify()
 		}
 	}
+}
+
+// Logout signs the node out at its coordination server and forgets its key.
+func (e *TSNetEngine) Logout(ctx context.Context) error {
+	if e.server == nil {
+		return errors.New("profile is not running")
+	}
+	lc, err := e.server.LocalClient()
+	if err != nil {
+		return err
+	}
+	return lc.Logout(ctx)
 }
 
 func (e *TSNetEngine) Status(ctx context.Context) (Status, error) {

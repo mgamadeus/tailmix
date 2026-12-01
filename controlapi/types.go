@@ -168,8 +168,11 @@ type Profiles struct {
 // from them. Available-but-unselected routes and exit nodes remain available
 // through their dedicated list endpoints.
 type Status struct {
-	State         string        `json:"state"`
-	Warnings      []string      `json:"warnings,omitempty"`
+	State    string   `json:"state"`
+	Warnings []string `json:"warnings,omitempty"`
+	// OtherClients names the interfaces on which another Tailscale client is
+	// connected. tailmix does not turn on beside one.
+	OtherClients  []string      `json:"otherClients,omitempty"`
 	Profiles      []Profile     `json:"profiles"`
 	IPRoutes      IPRoutes      `json:"ipRoutes"`
 	ExitNodes     ExitNodes     `json:"exitNodes"`
@@ -179,9 +182,17 @@ type Status struct {
 
 type AddProfileRequest struct {
 	Name     string `json:"name"`
-	StateDir string `json:"stateDir,omitempty"`
+	StateDir string `json:"stateDir,omitempty"` // root only
 	AuthKey  string `json:"authKey,omitempty"`
 	Disabled bool   `json:"disabled,omitempty"`
+	// LoginServer is the coordination server to sign in at, as an http(s)
+	// URL; empty means Tailscale's own. The profile's node stores it at its
+	// first start, so it cannot be combined with Disabled.
+	LoginServer string `json:"loginServer,omitempty"`
+	// AcceptAllRoutes and AcceptAllDNSRoutes switch on the tailnet's subnet
+	// routes and DNS routes from the start.
+	AcceptAllRoutes    bool `json:"acceptAllRoutes,omitempty"`
+	AcceptAllDNSRoutes bool `json:"acceptAllDnsRoutes,omitempty"`
 }
 
 type PatchProfileRequest struct {

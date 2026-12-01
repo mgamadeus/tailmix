@@ -78,21 +78,33 @@ type LocationBackend interface {
 }
 
 // OperatorRoutes returns a handler whose registered patterns are exactly the
-// mutations a configured operator may perform: turning tailmix as a whole on
-// or off, connecting or disconnecting a profile, selecting or clearing the
-// exit node, marking or forgetting the current network as a profile's home
-// network, and setting or clearing a profile's location override. Turning
-// location on or off and forgetting a named home network stay root-only. Use
-// its Handler method to test whether a request matches.
+// mutations a configured operator may perform. The operator is the user root
+// named to run tailmix day to day, so it manages its own connections:
+// turning tailmix as a whole on or off; adding, renaming and removing a
+// profile; connecting, disconnecting and restarting one; starting its
+// sign-in and signing it out; changing which routes and DNS routes are used;
+// selecting or clearing the exit node; marking or forgetting the current
+// network as a profile's home network, and setting or clearing a profile's
+// location override.
 //
-// On and off for the whole daemon is the sum of what the operator may do per
-// profile, so it grants nothing new; it lets a menu offer one switch for all
-// connections without an administrator prompt.
+// Root-only stay: who the operator is, updates of tailmix itself, WireGuard
+// profiles (they carry key files), search domains, a profile's state
+// directory (checked in the backend), turning location on or off and
+// forgetting a named home network. Use the Handler method to test whether a
+// request matches.
 func OperatorRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 	allowed := http.NotFoundHandler()
 	mux.Handle("POST /v1/up", allowed)
 	mux.Handle("POST /v1/down", allowed)
+	mux.Handle("POST /v1/profiles", allowed)
+	mux.Handle("PATCH /v1/profiles/by-name/{name}", allowed)
+	mux.Handle("DELETE /v1/profiles/by-name/{name}", allowed)
+	mux.Handle("POST /v1/profiles/by-name/{name}/restart", allowed)
+	mux.Handle("POST /v1/profiles/by-name/{name}/login", allowed)
+	mux.Handle("POST /v1/profiles/by-name/{name}/logout", allowed)
+	mux.Handle("PATCH /v1/routes", allowed)
+	mux.Handle("PATCH /v1/dns/routes", allowed)
 	mux.Handle("POST /v1/profiles/by-name/{name}/enable", allowed)
 	mux.Handle("POST /v1/profiles/by-name/{name}/disable", allowed)
 	mux.Handle("PUT /v1/exit-node", allowed)
@@ -221,7 +233,7 @@ func Handler(backend Backend) http.Handler {
 		result, backendErr := backend.PatchProfile(r.Context(), name, request)
 		writeResult(w, result, backendErr)
 	})
-	for _, action := range []string{"enable", "disable", "restart"} {
+	for _, action := range []string{"enable", "disable", "restart", "login", "logout"} {
 		mux.HandleFunc("POST /v1/profiles/by-name/{name}/"+action, profileActionHandler(backend, action))
 	}
 	mux.HandleFunc("DELETE /v1/profiles/by-name/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -416,6 +428,13 @@ func Handler(backend Backend) http.Handler {
 	return mux
 }
 
+// SignInBackend is implemented by a backend that can start a profile's
+// sign-in and sign it out.
+type SignInBackend interface {
+	StartProfileLogin(context.Context, string) (Profile, error)
+	LogoutProfile(context.Context, string) (Profile, error)
+}
+
 func profileActionHandler(backend Backend, action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name, err := url.PathUnescape(r.PathValue("name"))
@@ -431,6 +450,15 @@ func profileActionHandler(backend Backend, action string) http.HandlerFunc {
 			result, err = backend.SetProfileEnabled(r.Context(), name, false)
 		case "restart":
 			result, err = backend.RestartProfile(r.Context(), name)
+		case "login", "logout":
+			signIn, ok := backend.(SignInBackend)
+			if !ok {
+				err = NewError("unsupported", "this daemon does not support signing in through its API")
+			} else if action == "login" {
+				result, err = signIn.StartProfileLogin(r.Context(), name)
+			} else {
+				result, err = signIn.LogoutProfile(r.Context(), name)
+			}
 		}
 		writeResult(w, result, err)
 	}

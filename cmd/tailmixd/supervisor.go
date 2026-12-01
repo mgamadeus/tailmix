@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -84,31 +85,34 @@ type supervisor struct {
 	store *state.JSONStore
 	cfg   daemonConfig
 
-	mu            sync.Mutex
-	ctx           context.Context
-	cancel        context.CancelFunc
-	st            state.State
-	initial       map[string]runtimeProfile
-	runtimes      map[string]*managedProfile
-	lastErrors    map[string]string
-	updates       chan runtimeUpdate
-	profileAPIs   *profileAPIGroup
-	control       *controlServer
-	ipPolicy      routingpolicy.IPPlan
-	dnsPolicy     routingpolicy.DNSPlan
-	host          hosttun.Host
-	mux           *tunmux.Mux
-	dnsService    tailmixdns.Service
-	dnsForwarders []*tailmixdns.Forwarder
-	socksListener net.Listener
-	socksRouter   *socksproxy.DynamicRouter
-	networkErr    chan error
-	reconcileErr  string
-	updateMu      sync.Mutex
-	updateWake    chan struct{}
-	updateRestart chan updateRestart
-	operator      atomic.Value   // string; see operatorUID
-	loginStarts   sync.WaitGroup // running sign-in starts; see startPendingLoginsLocked
+	mu         sync.Mutex
+	ctx        context.Context
+	cancel     context.CancelFunc
+	st         state.State
+	initial    map[string]runtimeProfile
+	runtimes   map[string]*managedProfile
+	lastErrors map[string]string
+	// firstLoginServer holds, per profile ID, the login server a profile was
+	// added with until its first start hands it to the node.
+	firstLoginServer map[string]string
+	updates          chan runtimeUpdate
+	profileAPIs      *profileAPIGroup
+	control          *controlServer
+	ipPolicy         routingpolicy.IPPlan
+	dnsPolicy        routingpolicy.DNSPlan
+	host             hosttun.Host
+	mux              *tunmux.Mux
+	dnsService       tailmixdns.Service
+	dnsForwarders    []*tailmixdns.Forwarder
+	socksListener    net.Listener
+	socksRouter      *socksproxy.DynamicRouter
+	networkErr       chan error
+	reconcileErr     string
+	updateMu         sync.Mutex
+	updateWake       chan struct{}
+	updateRestart    chan updateRestart
+	operator         atomic.Value   // string; see operatorUID
+	loginStarts      sync.WaitGroup // running sign-in starts; see startPendingLoginsLocked
 
 	// Network location; see location.go. seenGateways is guarded by mu.
 	locationTracker     *netlocation.Tracker
@@ -129,16 +133,17 @@ func newSupervisor(store *state.JSONStore, st state.State, initial []runtimeProf
 		initialByID[rp.State.ID] = rp
 	}
 	s := &supervisor{
-		store:         store,
-		cfg:           cfg,
-		st:            cloneState(st),
-		initial:       initialByID,
-		runtimes:      map[string]*managedProfile{},
-		lastErrors:    map[string]string{},
-		updates:       make(chan runtimeUpdate, 128),
-		networkErr:    make(chan error, 4),
-		updateWake:    make(chan struct{}, 1),
-		updateRestart: make(chan updateRestart, 1),
+		store:            store,
+		cfg:              cfg,
+		st:               cloneState(st),
+		initial:          initialByID,
+		runtimes:         map[string]*managedProfile{},
+		lastErrors:       map[string]string{},
+		firstLoginServer: map[string]string{},
+		updates:          make(chan runtimeUpdate, 128),
+		networkErr:       make(chan error, 4),
+		updateWake:       make(chan struct{}, 1),
+		updateRestart:    make(chan updateRestart, 1),
 	}
 	grace := cfg.LocationGrace
 	if grace <= 0 {
@@ -236,6 +241,20 @@ func (s *supervisor) Run(ctx context.Context) (retErr error) {
 func (s *supervisor) SetDaemonUp(_ context.Context, up bool) (controlapi.DaemonState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	// Two Tailscale clients at once fight over routes and DNS and can take
+	// the host's connectivity with them, so tailmix does not turn on beside
+	// another one. Turning off is always allowed.
+	if up && s.st.Down {
+		ownTUN := ""
+		if s.host != nil {
+			ownTUN = s.host.Name()
+		}
+		if others := otherTailscaleClients(ownTUN, s.cfg.Interfaces); len(others) != 0 {
+			return s.daemonStateLocked(), controlapi.NewError("other_client_connected",
+				"another Tailscale client is connected on %s; disconnect it before turning tailmix on", strings.Join(others, ", "))
+		}
+	}
 
 	wantDown := !up
 	if s.st.Down != wantDown {
@@ -384,6 +403,10 @@ func (s *supervisor) startProfileLockedWithWireGuardTransition(configured state.
 		}
 		if authKey != "" {
 			cfg.AuthKey = authKey
+		}
+		if server := s.firstLoginServer[configured.ID]; server != "" {
+			cfg.ControlURL = server
+			delete(s.firstLoginServer, configured.ID)
 		}
 		rp.Engine = tailmixprofile.NewTSNetEngine(cfg)
 	case state.ProfileKindWireGuard:
@@ -866,6 +889,73 @@ func (s *supervisor) configuredByNameLocked(name string) (*state.Profile, error)
 	return nil, controlapi.NewError("profile_not_found", "profile %q not found", name)
 }
 
+// checkedLoginServer accepts an empty value (Tailscale's own server) or an
+// http(s) URL with a host and nothing a URL does not need to name a server.
+func checkedLoginServer(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "", nil
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || len(value) > 255 {
+		return "", controlapi.NewError("invalid_request", "login server must be an http(s) URL such as https://headscale.example.com")
+	}
+	return value, nil
+}
+
+// signInEngine is the part of a Tailscale profile's engine that starts a
+// sign-in or signs out; a WireGuard profile has neither.
+type signInEngine interface {
+	StartLogin(context.Context) error
+	Logout(context.Context) error
+}
+
+// StartProfileLogin asks a running Tailscale profile for a new sign-in link.
+func (s *supervisor) StartProfileLogin(ctx context.Context, name string) (controlapi.Profile, error) {
+	return s.signInAction(ctx, name, func(ctx context.Context, engine signInEngine) error { return engine.StartLogin(ctx) })
+}
+
+// LogoutProfile signs a running Tailscale profile out; it stays in the list.
+func (s *supervisor) LogoutProfile(ctx context.Context, name string) (controlapi.Profile, error) {
+	return s.signInAction(ctx, name, func(ctx context.Context, engine signInEngine) error { return engine.Logout(ctx) })
+}
+
+func (s *supervisor) signInAction(ctx context.Context, name string, action func(context.Context, signInEngine) error) (controlapi.Profile, error) {
+	s.mu.Lock()
+	if err := s.requireDaemonUpLocked(); err != nil {
+		s.mu.Unlock()
+		return controlapi.Profile{}, err
+	}
+	configured, err := s.configuredByNameLocked(name)
+	if err != nil {
+		s.mu.Unlock()
+		return controlapi.Profile{}, err
+	}
+	id := configured.ID
+	var engine signInEngine
+	if managed := s.runtimes[id]; managed != nil {
+		engine, _ = managed.runtime.Engine.(signInEngine)
+	}
+	s.mu.Unlock()
+	if engine == nil {
+		return controlapi.Profile{}, controlapi.NewError("profile_unavailable", "profile %q is not a running Tailscale profile; switch it on first", name)
+	}
+	// Outside the lock: signing out talks to the coordination server.
+	actionCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if err := action(actionCtx, engine); err != nil {
+		return controlapi.Profile{}, controlapi.NewError("sign_in_failed", "%v", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := profileByID(&s.st, id)
+	if current == nil {
+		return controlapi.Profile{}, controlapi.NewError("profile_not_found", "profile %q not found", name)
+	}
+	return s.projectProfileLocked(*current), nil
+}
+
 func validProfileName(name string) bool {
 	if name == "" || len(name) > 64 {
 		return false
@@ -1015,11 +1105,24 @@ func (s *supervisor) GetProfile(_ context.Context, name string) (controlapi.Prof
 	return s.projectProfileLocked(*configured), nil
 }
 
-func (s *supervisor) AddProfile(_ context.Context, request controlapi.AddProfileRequest) (controlapi.Profile, error) {
+func (s *supervisor) AddProfile(ctx context.Context, request controlapi.AddProfileRequest) (controlapi.Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireDaemonUpLocked(); err != nil {
 		return controlapi.Profile{}, err
+	}
+	// The operator adds profiles, but only root chooses where on disk a
+	// profile's state lives.
+	if uid, _ := ctx.Value(peerUIDContextKey{}).(string); uid != "" && uid != "0" && strings.TrimSpace(request.StateDir) != "" {
+		return controlapi.Profile{}, controlapi.NewError("permission_denied", "choosing a profile's state directory requires root")
+	}
+	loginServer, err := checkedLoginServer(request.LoginServer)
+	if err != nil {
+		return controlapi.Profile{}, err
+	}
+	// The node stores its login server itself, at its first start.
+	if loginServer != "" && request.Disabled {
+		return controlapi.Profile{}, controlapi.NewError("invalid_request", "a profile with a login server is added switched on")
 	}
 	before := cloneState(s.st)
 	request.Name = strings.TrimSpace(request.Name)
@@ -1032,6 +1135,11 @@ func (s *supervisor) AddProfile(_ context.Context, request controlapi.AddProfile
 		}
 		existing.Removed = false
 		existing.Disabled = request.Disabled
+		if loginServer != "" {
+			s.firstLoginServer[existing.ID] = loginServer
+		}
+		existing.AcceptAllRoutes = existing.AcceptAllRoutes || request.AcceptAllRoutes
+		existing.AcceptAllDNSRoutes = existing.AcceptAllDNSRoutes || request.AcceptAllDNSRoutes
 		if err := s.store.Save(s.st); err != nil {
 			s.st = before
 			return controlapi.Profile{}, err
@@ -1060,17 +1168,22 @@ func (s *supervisor) AddProfile(_ context.Context, request controlapi.AddProfile
 		return controlapi.Profile{}, err
 	}
 	configured := state.Profile{
-		ID:       id,
-		Name:     request.Name,
-		Kind:     state.ProfileKindTailscale,
-		StateDir: stateDir,
-		Disabled: request.Disabled,
+		ID:                 id,
+		Name:               request.Name,
+		Kind:               state.ProfileKindTailscale,
+		StateDir:           stateDir,
+		Disabled:           request.Disabled,
+		AcceptAllRoutes:    request.AcceptAllRoutes,
+		AcceptAllDNSRoutes: request.AcceptAllDNSRoutes,
 	}
 	s.st.Profiles = append(s.st.Profiles, configured)
 	state.Normalize(&s.st)
 	if err := s.store.Save(s.st); err != nil {
 		s.st = before
 		return controlapi.Profile{}, err
+	}
+	if loginServer != "" {
+		s.firstLoginServer[configured.ID] = loginServer
 	}
 	if !configured.Disabled {
 		if err := s.startProfileLocked(configured, request.AuthKey, ""); err != nil {

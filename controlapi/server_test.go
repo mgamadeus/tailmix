@@ -525,10 +525,25 @@ func TestOperatorRoutesDaemonState(t *testing.T) {
 	}{
 		{http.MethodPost, "/v1/up", true},
 		{http.MethodPost, "/v1/down", true},
-		{http.MethodPost, "/v1/profiles", false},
-		{http.MethodDelete, "/v1/profiles/by-name/work", false},
+		// The operator manages its own connections.
+		{http.MethodPost, "/v1/profiles", true},
+		{http.MethodPatch, "/v1/profiles/by-name/work", true},
+		{http.MethodDelete, "/v1/profiles/by-name/work", true},
+		{http.MethodPost, "/v1/profiles/by-name/work/restart", true},
+		{http.MethodPost, "/v1/profiles/by-name/work/login", true},
+		{http.MethodPost, "/v1/profiles/by-name/work/logout", true},
+		{http.MethodPatch, "/v1/routes", true},
+		{http.MethodPatch, "/v1/dns/routes", true},
+		// Root only: the operator itself, updates, key material, wholesale replacement.
 		{http.MethodPut, "/v1/operator", false},
+		{http.MethodDelete, "/v1/operator", false},
 		{http.MethodPost, "/v1/update/apply", false},
+		{http.MethodPost, "/v1/wireguard", false},
+		{http.MethodPut, "/v1/routes", false},
+		{http.MethodDelete, "/v1/routes", false},
+		{http.MethodPut, "/v1/dns/routes", false},
+		{http.MethodPatch, "/v1/dns/search-domains", false},
+		{http.MethodPut, "/v1/profiles/by-name/work/location", false},
 	} {
 		_, pattern := routes.Handler(httptest.NewRequest(tc.method, tc.path, nil))
 		if (pattern != "") != tc.allowed {
