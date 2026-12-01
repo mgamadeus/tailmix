@@ -50,6 +50,13 @@ public struct ControlClient: Sendable {
         return Snapshot(status: status, exitNodes: exitNodes, operatorInfo: operatorInfo)
     }
 
+    /// Turns tailmix as a whole on or off. Root and the operator may; a
+    /// daemon older than this app refuses the operator.
+    @discardableResult
+    public func setRunning(_ on: Bool) throws -> DaemonState {
+        try request("POST", on ? "/v1/up" : "/v1/down")
+    }
+
     @discardableResult
     public func setProfileConnected(_ name: String, _ connected: Bool) throws -> Profile {
         try request("POST", Self.profilePath(name) + (connected ? "/enable" : "/disable"))

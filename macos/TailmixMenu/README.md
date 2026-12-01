@@ -14,7 +14,13 @@ A macOS menu bar app for tailmix. From the menu bar you can:
   own coordination server such as Headscale, the login server's address);
 - sign in again, sign out, rename or remove a connection under
   **Manage Connections**;
-- turn tailmix on or off with **Turn On tailmix…** and **Pause tailmix…**;
+- turn tailmix as a whole on or off with the switch in the header, and each
+  connection with its own switch;
+- see who a connection is signed in as and at which login server, with the
+  account's picture when the login server reports one (the picture the
+  Tailscale app shows; otherwise the connection's initial);
+- switch a connection's use of its tailnet's routes and DNS names under
+  **Manage Connections**;
 - read the daemon's warnings (for example another Tailscale client being
   connected) under the header.
 
@@ -66,12 +72,15 @@ operator; an update keeps connections, settings and operator.
 ## Permissions
 
 Anyone can read tailmix's state. Changes need root, except for those made by
-one *operator* user. The operator may connect and disconnect profiles and
-select or clear the exit node; everything else still needs `sudo`.
+one *operator* user. The operator may turn tailmix on and off, connect and
+disconnect profiles and select or clear the exit node; everything else needs
+root.
 
-Adding, renaming, signing out and removing a connection and turning tailmix on
-or off are not operator actions: the app runs the `tailmix` command for them
-and macOS asks for an administrator password each time. Adding a connection
+Adding, renaming, signing out and removing a connection and changing its
+routes and DNS names are not operator actions: the app runs the `tailmix`
+command for them and macOS asks for an administrator password each time. The
+same happens for the header's switch when the user is not the operator or the
+service is older than the app. Adding a connection
 while tailmix is paused turns it on first, because tailmixd adds profiles only
 while it is up. Removing keeps the profile's state on disk, as
 `tailmix profiles remove` without `--purge` does.

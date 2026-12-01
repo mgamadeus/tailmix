@@ -78,15 +78,21 @@ type LocationBackend interface {
 }
 
 // OperatorRoutes returns a handler whose registered patterns are exactly the
-// mutations a configured operator may perform: connecting or disconnecting a
-// profile, selecting or clearing the exit node, marking or forgetting the
-// current network as a profile's home network, and setting or clearing a
-// profile's location override. Turning location on or off and forgetting a
-// named home network stay root-only. Use its Handler method to test whether a
-// request matches.
+// mutations a configured operator may perform: turning tailmix as a whole on
+// or off, connecting or disconnecting a profile, selecting or clearing the
+// exit node, marking or forgetting the current network as a profile's home
+// network, and setting or clearing a profile's location override. Turning
+// location on or off and forgetting a named home network stay root-only. Use
+// its Handler method to test whether a request matches.
+//
+// On and off for the whole daemon is the sum of what the operator may do per
+// profile, so it grants nothing new; it lets a menu offer one switch for all
+// connections without an administrator prompt.
 func OperatorRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 	allowed := http.NotFoundHandler()
+	mux.Handle("POST /v1/up", allowed)
+	mux.Handle("POST /v1/down", allowed)
 	mux.Handle("POST /v1/profiles/by-name/{name}/enable", allowed)
 	mux.Handle("POST /v1/profiles/by-name/{name}/disable", allowed)
 	mux.Handle("PUT /v1/exit-node", allowed)

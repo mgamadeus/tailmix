@@ -240,10 +240,23 @@ func (e *TSNetEngine) Status(ctx context.Context) (Status, error) {
 	shieldsUp := false
 	routeAll := false
 	exitNodeID := ""
+	controlURL := ""
 	if prefs, err := lc.GetPrefs(ctx); err == nil {
 		shieldsUp = prefs.ShieldsUp
 		routeAll = prefs.RouteAll
 		exitNodeID = string(prefs.ExitNodeID)
+		controlURL = prefs.ControlURL
+		if controlURL == "" {
+			controlURL = ipn.DefaultControlURL
+		}
+	}
+	// Who is signed in, for display only. Empty before the first sign-in.
+	loginName, profilePicURL := "", ""
+	if st.Self != nil {
+		if user, ok := st.User[st.Self.UserID]; ok {
+			loginName = user.LoginName
+			profilePicURL = user.ProfilePicURL
+		}
 	}
 	var dnsRoutes []DNSRouteStatus
 	var searchDomains []string
@@ -317,6 +330,9 @@ func (e *TSNetEngine) Status(ctx context.Context) (Status, error) {
 		KeyExpiry:       keyExpiry,
 		KeyExpired:      keyExpired,
 		HaveNodeKey:     st.HaveNodeKey,
+		LoginName:       loginName,
+		ProfilePicURL:   profilePicURL,
+		ControlURL:      controlURL,
 	}, nil
 }
 

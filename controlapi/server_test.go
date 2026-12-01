@@ -517,6 +517,26 @@ func TestHandlerLocationEndpoints(t *testing.T) {
 	}
 }
 
+func TestOperatorRoutesDaemonState(t *testing.T) {
+	routes := OperatorRoutes()
+	for _, tc := range []struct {
+		method, path string
+		allowed      bool
+	}{
+		{http.MethodPost, "/v1/up", true},
+		{http.MethodPost, "/v1/down", true},
+		{http.MethodPost, "/v1/profiles", false},
+		{http.MethodDelete, "/v1/profiles/by-name/work", false},
+		{http.MethodPut, "/v1/operator", false},
+		{http.MethodPost, "/v1/update/apply", false},
+	} {
+		_, pattern := routes.Handler(httptest.NewRequest(tc.method, tc.path, nil))
+		if (pattern != "") != tc.allowed {
+			t.Errorf("%s %s: pattern = %q, want allowed = %v", tc.method, tc.path, pattern, tc.allowed)
+		}
+	}
+}
+
 func TestOperatorRoutesLocation(t *testing.T) {
 	routes := OperatorRoutes()
 	for _, tc := range []struct {

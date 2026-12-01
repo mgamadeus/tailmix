@@ -67,6 +67,9 @@ type Profile struct {
 	MagicDNSSuffix         string                  `json:"magicDnsSuffix,omitempty"`
 	SelfDNSName            string                  `json:"selfDnsName,omitempty"`
 	SelfIPs                []netip.Addr            `json:"selfIps,omitempty"`
+	LoginName              string                  `json:"loginName,omitempty"`     // the signed-in user, for display
+	ProfilePicURL          string                  `json:"profilePicUrl,omitempty"` // that user's picture at the identity provider
+	ControlURL             string                  `json:"controlUrl,omitempty"`    // the coordination (login) server
 	PeerCount              int                     `json:"peerCount"`
 	ShieldsUp              bool                    `json:"shieldsUp"`
 	AuthURL                string                  `json:"authUrl,omitempty"`

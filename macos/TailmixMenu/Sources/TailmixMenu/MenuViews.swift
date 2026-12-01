@@ -53,80 +53,153 @@ final class MenuTextView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
-/// "tailmix" over a grey status line. Not clickable.
+/// "tailmix" over a grey status line and, when the service answers, the
+/// switch for tailmix as a whole on the right. Only the switch takes clicks:
+/// it disconnects everything, so the rest of the header does nothing.
 final class MenuHeaderView: NSView {
-    init(title: String, status: String) {
-        let titleLabel = menuLabel(title, font: MenuMetrics.titleFont, color: .labelColor)
+    private let onToggle: (() -> Void)?
+    private let isEnabled: Bool
+    private var toggleFrame = NSRect.zero
+
+    init(title: String, status: String, isOn: Bool? = nil, isEnabled: Bool = true, onToggle: (() -> Void)? = nil) {
+        self.onToggle = isOn == nil ? nil : onToggle
+        self.isEnabled = isEnabled
+        let titleLabel = menuLabel(title, font: .systemFont(ofSize: MenuMetrics.titleFont.pointSize, weight: .semibold), color: .labelColor)
         let statusLabel = menuLabel(status, font: MenuMetrics.smallFont, color: .secondaryLabelColor)
         let titleHeight = ceil(titleLabel.intrinsicContentSize.height)
         let statusHeight = ceil(statusLabel.intrinsicContentSize.height)
-        let verticalInset: CGFloat = 4
+        let verticalInset: CGFloat = 5
         let height = verticalInset * 2 + titleHeight + statusHeight
-        let width = MenuMetrics.leadingInset + MenuMetrics.trailingInset
-            + ceil(max(titleLabel.intrinsicContentSize.width, statusLabel.intrinsicContentSize.width))
+        let switchSize = MenuToggle.size
+        let gap: CGFloat = 16
+        let textWidth = ceil(max(titleLabel.intrinsicContentSize.width, statusLabel.intrinsicContentSize.width))
+        let width = MenuMetrics.leadingInset + textWidth + (isOn == nil ? 0 : gap + switchSize.width) + MenuMetrics.trailingInset
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
         autoresizingMask = [.width]
 
-        let labelWidth = width - MenuMetrics.leadingInset - MenuMetrics.trailingInset
+        let labelWidth = textWidth
         statusLabel.frame = NSRect(x: MenuMetrics.leadingInset, y: verticalInset, width: labelWidth, height: statusHeight)
         titleLabel.frame = NSRect(x: MenuMetrics.leadingInset, y: verticalInset + statusHeight, width: labelWidth, height: titleHeight)
         for label in [titleLabel, statusLabel] {
             label.autoresizingMask = [.width]
             addSubview(label)
         }
+        if let isOn {
+            let toggle = MenuToggle(isOn: isOn, isEnabled: isEnabled)
+            toggleFrame = NSRect(x: width - MenuMetrics.trailingInset - switchSize.width, y: floor((height - switchSize.height) / 2),
+                                 width: switchSize.width, height: switchSize.height)
+            toggle.frame = toggleFrame
+            toggle.autoresizingMask = [.minXMargin]
+            addSubview(toggle)
+            self.toggle = toggle
+        }
 
         setAccessibilityElement(true)
-        setAccessibilityRole(.staticText)
-        setAccessibilityLabel("\(title), \(status)")
+        if let isOn {
+            setAccessibilityRole(.checkBox)
+            setAccessibilitySubrole(.toggle)
+            setAccessibilityLabel("\(title), \(status)")
+            setAccessibilityValue(isOn)
+            setAccessibilityEnabled(isEnabled)
+        } else {
+            setAccessibilityRole(.staticText)
+            setAccessibilityLabel("\(title), \(status)")
+        }
     }
+
+    private var toggle: MenuToggle?
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    // Take the click instead of letting the menu treat it as a selection.
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        // The switch keeps its place at the right edge when the menu is wider than this view was built.
+        guard let frame = toggle?.frame, frame.insetBy(dx: -8, dy: -6).contains(convert(event.locationInWindow, from: nil)) else { return }
+        press()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, onToggle != nil else { return false }
+        press()
+        return true
+    }
+
+    private func press() {
+        guard isEnabled, let onToggle else { return }
+        DispatchQueue.main.async { onToggle() }
+    }
 }
 
-/// A profile's name with a toggle on the right. Clicking anywhere on the
-/// row, or the switch, calls onToggle. The row draws the menu's selection
-/// when its item is highlighted, by the keyboard or the pointer, so Return
-/// (which sends the item's action) has a visible target.
-final class ProfileSwitchView: NSView {
+/// One connection: its picture, its name over the account and login server,
+/// and its switch on the right. Clicking anywhere on the row, or the switch,
+/// calls onToggle. The row draws the menu's selection when its item is
+/// highlighted, by the keyboard or the pointer, so Return (which sends the
+/// item's action) has a visible target.
+final class ConnectionRowView: NSView {
+    /// From the row's left edge to its text, past the picture.
+    static let textInset = MenuMetrics.leadingInset + pictureSize + 9
+    static let pictureSize: CGFloat = 24
+
     private let isEnabled: Bool
     private let onToggle: () -> Void
     private let label: NSTextField
+    private let detailLabel: NSTextField?
     private let toggleView: MenuToggle
 
-    init(name: String, isOn: Bool, isEnabled: Bool, toolTip: String?, onToggle: @escaping () -> Void) {
+    init(name: String, detail: String?, picture: NSImage, isOn: Bool, isEnabled: Bool, toolTip: String?,
+         onToggle: @escaping () -> Void) {
         self.isEnabled = isEnabled
         self.onToggle = onToggle
 
         let label = menuLabel(name, font: MenuMetrics.titleFont,
                               color: isEnabled ? .labelColor : .disabledControlTextColor)
         self.label = label
+        let detailLabel = detail.map { menuLabel($0, font: MenuMetrics.smallFont, color: .secondaryLabelColor) }
+        self.detailLabel = detailLabel
         let toggle = MenuToggle(isOn: isOn, isEnabled: isEnabled)
         self.toggleView = toggle
         let switchSize = MenuToggle.size
-        let gap: CGFloat = 12
+        let gap: CGFloat = 16
         let labelHeight = ceil(label.intrinsicContentSize.height)
-        let width = MenuMetrics.leadingInset + ceil(label.intrinsicContentSize.width) + gap
-            + switchSize.width + MenuMetrics.trailingInset
-        let height = MenuMetrics.rowHeight
+        let detailHeight = detailLabel.map { ceil($0.intrinsicContentSize.height) } ?? 0
+        let textWidth = ceil(max(label.intrinsicContentSize.width, detailLabel?.intrinsicContentSize.width ?? 0))
+        let width = Self.textInset + textWidth + gap + switchSize.width + MenuMetrics.trailingInset
+        let height: CGFloat = detailLabel == nil ? 30 : 40
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
         autoresizingMask = [.width]
         self.toolTip = toolTip
+
+        let image = NSImageView(frame: NSRect(x: MenuMetrics.leadingInset, y: floor((height - Self.pictureSize) / 2),
+                                              width: Self.pictureSize, height: Self.pictureSize))
+        image.image = picture
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.setAccessibilityElement(false)
+        addSubview(image)
 
         let switchX = width - MenuMetrics.trailingInset - switchSize.width
         toggle.frame = NSRect(x: switchX, y: floor((height - switchSize.height) / 2),
                               width: switchSize.width, height: switchSize.height)
         toggle.autoresizingMask = [.minXMargin]
-        label.frame = NSRect(x: MenuMetrics.leadingInset, y: floor((height - labelHeight) / 2),
-                             width: switchX - gap - MenuMetrics.leadingInset, height: labelHeight)
+        let textAreaWidth = switchX - gap - Self.textInset
+        let textHeight = labelHeight + detailHeight
+        let bottom = floor((height - textHeight) / 2)
+        label.frame = NSRect(x: Self.textInset, y: bottom + detailHeight, width: textAreaWidth, height: labelHeight)
         label.autoresizingMask = [.width]
         addSubview(label)
+        if let detailLabel {
+            detailLabel.frame = NSRect(x: Self.textInset, y: bottom, width: textAreaWidth, height: detailHeight)
+            detailLabel.autoresizingMask = [.width]
+            addSubview(detailLabel)
+        }
         addSubview(toggle)
 
         setAccessibilityElement(true)
         setAccessibilityRole(.checkBox)
         setAccessibilitySubrole(.toggle)
-        setAccessibilityLabel(name)
+        setAccessibilityLabel(detail.map { "\(name), \($0)" } ?? name)
         setAccessibilityValue(isOn)
         setAccessibilityEnabled(isEnabled)
     }
@@ -140,6 +213,7 @@ final class ProfileSwitchView: NSView {
         super.viewWillDraw()
         label.textColor = !isEnabled ? .disabledControlTextColor
             : isHighlighted ? .selectedMenuItemTextColor : .labelColor
+        detailLabel?.textColor = isHighlighted ? NSColor.selectedMenuItemTextColor.withAlphaComponent(0.8) : .secondaryLabelColor
         toggleView.isHighlighted = isHighlighted
     }
 
@@ -147,7 +221,7 @@ final class ProfileSwitchView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard isHighlighted else { return }
         NSColor.selectedContentBackgroundColor.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 4, yRadius: 4).fill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 6, yRadius: 6).fill()
     }
 
     // Take the click instead of letting the menu treat it as a selection.

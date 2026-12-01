@@ -53,10 +53,14 @@ public struct MenuHeader: Equatable {
     /// Always "tailmix".
     public var title: String
     public var status: String
+    /// The switch for tailmix as a whole: nil when the service cannot be
+    /// reached, otherwise whether it is on.
+    public var isOn: Bool?
 
-    public init(title: String, status: String) {
+    public init(title: String, status: String, isOn: Bool? = nil) {
         self.title = title
         self.status = status
+        self.isOn = isOn
     }
 }
 
@@ -129,6 +133,21 @@ public struct ProfileRow: Equatable {
     public var usesRoutes: Bool = false
     /// Whether the connection uses the DNS names its tailnet offers.
     public var usesDNS: Bool = false
+    /// The daemon's id of the connection; the key of its remembered identity.
+    public var id: String = ""
+    /// Account and login server, as known now or remembered; nil before the first sign-in.
+    public var identity: ConnectionIdentity?
+    public var indicator: ConnectionIndicator = .off
+}
+
+/// What a connection's picture says about its state.
+public enum ConnectionIndicator: Equatable {
+    /// Switched off, or tailmix is paused.
+    case off
+    case connecting
+    case connected
+    /// Needs a sign-in or reports an error.
+    case attention
 }
 
 public struct ExitNodeChoice: Equatable {
@@ -203,6 +222,7 @@ public struct MenuModel: Equatable {
     public static let expiryWarning: TimeInterval = 3 * 24 * 3600
 
     public static func build(snapshot: Snapshot?, error: Error?, currentUID: String, remembered: ExitNodeRef?,
+                             identities: [String: ConnectionIdentity] = [:],
                              now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> MenuModel {
         guard let snapshot else {
             return MenuModel(
@@ -211,7 +231,7 @@ public struct MenuModel: Equatable {
         }
         let paused = snapshot.status.state == "down"
         let profiles = snapshot.status.profiles.map {
-            profileRow($0, paused: paused, now: now, locale: locale, timeZone: timeZone)
+            profileRow($0, paused: paused, identity: identities[$0.id], now: now, locale: locale, timeZone: timeZone)
         }
         let connected = snapshot.status.profiles.filter { $0.runtimeState == "running" }.count
 
@@ -219,7 +239,7 @@ public struct MenuModel: Equatable {
         if paused {
             status = "Paused"
         } else if snapshot.status.profiles.isEmpty {
-            status = "No profiles"
+            status = "No connections"
         } else {
             let total = snapshot.status.profiles.count
             status = total == 1
@@ -252,7 +272,7 @@ public struct MenuModel: Equatable {
         }
 
         return MenuModel(
-            header: MenuHeader(title: "tailmix", status: status), icon: icon, isDaemonReachable: true, profiles: profiles,
+            header: MenuHeader(title: "tailmix", status: status, isOn: !paused), icon: icon, isDaemonReachable: true, profiles: profiles,
             exitNode: exitNodeSection(snapshot, remembered: remembered, paused: paused),
             needsOperator: needsOperator, operatorName: operatorName,
             isPaused: paused, warnings: snapshot.status.warnings)
@@ -298,7 +318,8 @@ public struct MenuModel: Equatable {
         error is TransportError || error == nil ? "Not running" : "Unavailable"
     }
 
-    static func profileRow(_ profile: Profile, paused: Bool, now: Date, locale: Locale, timeZone: TimeZone) -> ProfileRow {
+    static func profileRow(_ profile: Profile, paused: Bool, identity: ConnectionIdentity? = nil,
+                           now: Date, locale: Locale, timeZone: TimeZone) -> ProfileRow {
         let needsLogin = profile.runtimeState == "needs-login"
         let loginURL = needsLogin && !profile.authURL.isEmpty ? URL(string: profile.authURL) : nil
         let location = locationRow(profile)
@@ -309,7 +330,18 @@ public struct MenuModel: Equatable {
             location: location,
             status: profileStatus(profile, loginURL: loginURL, location: location, now: now, locale: locale, timeZone: timeZone),
             isTailscale: profile.kind.isEmpty || profile.kind == "tailscale",
-            usesRoutes: profile.acceptAllRoutes, usesDNS: profile.acceptAllDNSRoutes)
+            usesRoutes: profile.acceptAllRoutes, usesDNS: profile.acceptAllDNSRoutes,
+            id: profile.id, identity: ConnectionIdentity(profile) ?? identity, indicator: indicator(profile))
+    }
+
+    static func indicator(_ profile: Profile) -> ConnectionIndicator {
+        if !profile.lastError.isEmpty { return .attention }
+        switch profile.runtimeState {
+        case "running": return .connected
+        case "starting": return .connecting
+        case "needs-login", "error": return .attention
+        default: return .off
+        }
     }
 
     /// A profile's second row. The first matching rule wins: an error, then

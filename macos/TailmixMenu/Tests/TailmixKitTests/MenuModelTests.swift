@@ -70,7 +70,7 @@ import Testing
         }
         #expect(status([home]) == "Connected")
         #expect(status([work]) == "Not connected")
-        #expect(status([]) == "No profiles")
+        #expect(status([]) == "No connections")
     }
 
     @Test func testOperatorPrompt() {

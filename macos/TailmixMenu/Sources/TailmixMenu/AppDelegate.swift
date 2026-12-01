@@ -261,6 +261,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.showsStateColumn = false
         statusItem.menu = menu
         installedServiceVersion = readInstalledServiceVersion()
+        avatars.onLoaded = { [weak self] in
+            guard let self else { return }
+            // Rebuilding would close the submenu being browsed; wait for it.
+            if self.openSubmenus == 0 { self.rebuildMenu() } else { self.rebuildPending = true }
+        }
         refreshNow()
         if serviceNeed == .install {
             // A first start on this Mac: offer the service without a search through the menu.
@@ -272,6 +277,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     // MARK: Refreshing
+
+    private let avatars = AvatarStore()
+
+    /// Account, login server and picture per connection, as last reported:
+    /// the daemon knows them only while the connection runs.
+    private var identities: [String: ConnectionIdentity] = {
+        guard let data = UserDefaults.standard.data(forKey: AppDelegate.identitiesKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: ConnectionIdentity].self, from: data)) ?? [:]
+    }() {
+        didSet {
+            if let data = try? JSONEncoder().encode(identities) {
+                UserDefaults.standard.set(data, forKey: Self.identitiesKey)
+            }
+        }
+    }
+
+    private static let identitiesKey = "connectionIdentities"
 
     private var rememberedExitNode: ExitNodeRef? {
         get {
@@ -321,7 +343,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if let snapshot {
             notifySignIn(snapshot.status.profiles)
         }
-        let next = MenuModel.build(snapshot: snapshot, error: error, currentUID: currentUID, remembered: rememberedExitNode)
+        if let snapshot {
+            let merged = ConnectionIdentity.merged(identities, with: snapshot.status.profiles)
+            if merged != identities { identities = merged }
+        }
+        let next = MenuModel.build(snapshot: snapshot, error: error, currentUID: currentUID, remembered: rememberedExitNode,
+                                   identities: identities)
         updateIcon(next)
         if next != model || menu.items.isEmpty {
             model = next
@@ -359,7 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     /// Profile rows draw their own highlight; redraw them as it moves.
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
-        for case let view as ProfileSwitchView in menu.items.compactMap(\.view) {
+        for case let view as ConnectionRowView in menu.items.compactMap(\.view) {
             view.needsDisplay = true
         }
     }
@@ -425,8 +452,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.removeAllItems()
         exitNodeRow = nil
         let header = NSMenuItem()
-        header.view = MenuHeaderView(title: model.header.title, status: busy ? "Working…" : model.header.status)
-        header.isEnabled = false
+        header.view = MenuHeaderView(
+            title: model.header.title, status: busy ? "Working…" : model.header.status,
+            isOn: model.header.isOn, isEnabled: !busy,
+            onToggle: { [weak self] in self?.toggleRunning() })
+        // An enabled item lets the view take the click on its switch.
+        header.isEnabled = model.header.isOn != nil
         menu.addItem(header)
 
         if !model.isDaemonReachable {
@@ -484,8 +515,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             item.target = self
             item.representedObject = name
             item.isEnabled = isEnabled
-            item.view = ProfileSwitchView(
-                name: name, isOn: isOn, isEnabled: isEnabled, toolTip: row.errorMessage,
+            let detail = row.identity.flatMap { $0.isEmpty ? nil : $0.summary }
+            item.view = ConnectionRowView(
+                name: name, detail: detail,
+                picture: avatars.image(name: name, pictureURL: row.identity?.pictureURL ?? "", indicator: row.indicator),
+                isOn: isOn, isEnabled: isEnabled, toolTip: row.errorMessage,
                 onToggle: { [weak self] in self?.toggleProfile(named: name) })
             menu.addItem(item)
             if let status = row.status {
@@ -552,8 +586,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             manage.submenu = manageMenu
             menu.addItem(manage)
         }
-
-        menu.addItem(actionItem(model.isPaused ? "Turn On tailmix…" : "Pause tailmix…", #selector(toggleRunning)))
     }
 
     private func actionItem(_ title: String, _ action: Selector, _ represented: Any? = nil, enabled: Bool = true) -> NSMenuItem {
@@ -590,8 +622,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             actions.forEach(submenu.addItem)
             item.submenu = submenu
         } else {
-            item.view = MenuTextView(statusTitle(status.segments))
+            item.view = MenuTextView(statusTitle(status.segments), leadingInset: ConnectionRowView.textInset)
         }
+        // A native item (sign-in link, submenu) cannot be inset exactly;
+        // three levels come closest to the text column of the row above.
+        item.indentationLevel = 3
         return item
     }
 
@@ -1089,21 +1124,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         runAsAdministrator(command, failureTitle: "Could not change the DNS names of \(name)")
     }
 
+    /// The switch in the header: tailmix as a whole on or off. The operator
+    /// may do that without a password; anyone else, and with a service older
+    /// than this app, the same goes through the administrator prompt.
     @objc private func toggleRunning() {
-        let turnOn = model.isPaused
+        guard !busy, let isOn = model.header.isOn else { return }
+        let turnOn = !isOn
         if turnOn {
             let warnings = warningParagraph()
-            if !warnings.isEmpty,
-               !confirm("Turn on tailmix?", "tailmix takes over routes and DNS for its connections." + warnings, confirmTitle: "Turn On") {
-                return
+            if !warnings.isEmpty {
+                menu.cancelTracking()
+                guard confirm("Turn on tailmix?", "tailmix takes over routes and DNS for its connections." + warnings,
+                              confirmTitle: "Turn On") else { return }
             }
-        } else if !confirm("Pause tailmix?", "Every connection is disconnected until tailmix is turned on again.", confirmTitle: "Pause") {
-            return
         }
-        guard let cli = tailmixCommand() else { return }
-        runAsAdministrator(
-            ConnectionAdmin.runningCommand(cli: cli, on: turnOn),
-            failureTitle: turnOn ? "Could not turn on tailmix" : "Could not pause tailmix")
+        busy = true
+        rebuildMenu()
+        let client = actionClient
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try client.setRunning(turnOn) }
+            DispatchQueue.main.async {
+                self.busy = false
+                if case .failure(let error) = result {
+                    self.menu.cancelTracking()
+                    let permissionDenied = (error as? APIError)?.isPermissionDenied ?? false
+                    let message = "\(error)"
+                    RunLoop.main.perform(inModes: [.default]) {
+                        MainActor.assumeIsolated {
+                            let title = turnOn ? "Could not turn on tailmix" : "Could not pause tailmix"
+                            if permissionDenied, let cli = self.tailmixCommand() {
+                                self.runAsAdministrator(ConnectionAdmin.runningCommand(cli: cli, on: turnOn), failureTitle: title)
+                            } else if !permissionDenied {
+                                self.showError(title, TransportError(message))
+                            }
+                        }
+                    }
+                }
+                self.refreshNow()
+                self.rebuildMenu()
+            }
+        }
     }
 
     /// The daemon's warnings as a paragraph for a dialog; empty when there are none.

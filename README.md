@@ -172,8 +172,8 @@ operator:
 sudo tailmix operator set    # the user who ran sudo
 ```
 
-The operator may only connect and disconnect profiles, select or clear the
-exit node, and mark, forget, or override home networks for profiles that use
+The operator may only turn tailmix on and off, connect and disconnect
+profiles, select or clear the exit node, and mark, forget, or override home networks for profiles that use
 location. Every other change still requires root.
 
 ## Updates

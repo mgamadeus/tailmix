@@ -48,13 +48,19 @@ public struct Profile: Equatable, Decodable {
     public var keyExpiry: Date?
     /// Whether the profile needs sign-in because its node key expired.
     public var keyExpired: Bool
+    /// The signed-in user, that user's picture and the login server; empty
+    /// while the profile is off, before the first sign-in, or from an older daemon.
+    public var loginName: String
+    public var profilePicURL: String
+    public var controlURL: String
 
     public init(id: String = "", name: String, kind: String = "tailscale", enabled: Bool,
                 runtimeState: String, backendState: String = "", selfDNSName: String = "",
                 peerCount: Int = 0, authURL: String = "", lastError: String = "",
                 acceptAllRoutes: Bool = false, acceptAllDNSRoutes: Bool = false,
                 routesInEffect: Bool = false, location: ProfileLocation? = nil,
-                keyExpiry: Date? = nil, keyExpired: Bool = false) {
+                keyExpiry: Date? = nil, keyExpired: Bool = false,
+                loginName: String = "", profilePicURL: String = "", controlURL: String = "") {
         self.id = id
         self.name = name
         self.kind = kind
@@ -71,6 +77,9 @@ public struct Profile: Equatable, Decodable {
         self.location = location
         self.keyExpiry = keyExpiry
         self.keyExpired = keyExpired
+        self.loginName = loginName
+        self.profilePicURL = profilePicURL
+        self.controlURL = controlURL
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,6 +100,9 @@ public struct Profile: Equatable, Decodable {
         location = try c.decodeIfPresent(ProfileLocation.self, forKey: .location)
         keyExpiry = try c.decodeIfPresent(String.self, forKey: .keyExpiry).flatMap(parseRFC3339)
         keyExpired = try c.decodeIfPresent(Bool.self, forKey: .keyExpired) ?? false
+        loginName = try c.decodeIfPresent(String.self, forKey: .loginName) ?? ""
+        profilePicURL = try c.decodeIfPresent(String.self, forKey: .profilePicURL) ?? ""
+        controlURL = try c.decodeIfPresent(String.self, forKey: .controlURL) ?? ""
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -99,7 +111,15 @@ public struct Profile: Equatable, Decodable {
         case selfDNSName = "selfDnsName"
         case authURL = "authUrl"
         case acceptAllDNSRoutes = "acceptAllDnsRoutes"
+        case loginName
+        case profilePicURL = "profilePicUrl"
+        case controlURL = "controlUrl"
     }
+}
+
+/// The daemon's answer to turning tailmix on or off.
+public struct DaemonState: Equatable, Decodable {
+    public var state: String
 }
 
 /// Parses an RFC 3339 timestamp as Go's encoding/json writes a time.Time,

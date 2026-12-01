@@ -51,6 +51,11 @@ type Status struct {
 	KeyExpiry       *time.Time // nil: never expires or unknown
 	KeyExpired      bool       // NeedsLogin because the node key expired
 	HaveNodeKey     bool       // a node key is configured; false after a logout
+	// The signed-in user and the coordination server, for display. Empty
+	// until the profile has signed in.
+	LoginName     string
+	ProfilePicURL string
+	ControlURL    string
 }
 
 type PeerStatus struct {

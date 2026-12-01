@@ -917,6 +917,9 @@ func (s *supervisor) projectProfileLocked(configured state.Profile) controlapi.P
 		result.MagicDNSSuffix = status.MagicDNSSuffix
 		result.SelfDNSName = status.SelfDNSName
 		result.SelfIPs = append([]netip.Addr(nil), status.SelfIPs...)
+		result.LoginName = status.LoginName
+		result.ProfilePicURL = status.ProfilePicURL
+		result.ControlURL = status.ControlURL
 		result.PeerCount = status.PeerCount
 		result.ShieldsUp = status.ShieldsUp
 		result.AuthURL = status.AuthURL
