@@ -357,10 +357,10 @@ import Testing
         #expect(model.profiles.map(\.waitingForLogin) == [true, false, false])
         #expect(model.profiles[0].loginURL == nil)
         #expect(model.profiles[1].loginURL == URL(string: "https://login.example/a"))
-        #expect(texts(model.profiles[0]) == ["Waiting for sign-in link…"])
+        #expect(texts(model.profiles[0]) == ["Preparing sign-in…"])
         #expect(model.profiles[0].status?.opensURL == nil)
         #expect(model.profiles[1].status == ProfileStatus(
-            segments: [StatusSegment(text: "Needs login — Log in…", style: .warning)],
+            segments: [StatusSegment(text: "Sign In in Browser…", style: .warning)],
             opensURL: URL(string: "https://login.example/a"), hasSubmenu: false))
     }
 

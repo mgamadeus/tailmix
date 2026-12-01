@@ -26,8 +26,10 @@ A macOS menu bar app for tailmix. From the menu bar you can:
 
 A small amber dot on a profile's badge means its key expires within 3 days;
 a larger amber dot with "!" means the profile needs you to sign in. Its second
-row then reads **Needs login — Log in…**, which opens the login page, or
-**Waiting for sign-in link…** until tailmixd has a link. The app also posts
+row is then the entry **Sign In in Browser…**, or **Preparing sign-in…** until
+tailmixd has a link. After you add a connection, start a new sign-in or switch
+a connection on, the app opens the sign-in page in the browser by itself as
+soon as the link is there. The app also posts
 one notification when a key is about to expire and one when it has expired;
 clicking the second opens the sign-in page, or the menu while tailmix is
 still waiting for the link. macOS asks once whether to allow these

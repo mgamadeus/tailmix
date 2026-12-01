@@ -50,7 +50,7 @@ enum MenuPreview {
             row("home", "ada@example.net · Tailscale", .connected, isOn: true),
             status("Connected · 3 devices · away, routes on"),
             row("lab", "ada@example.org · hs.example.org", .attention, isOn: true),
-            status("Needs login — Log in…", .systemOrange),
+            status("Sign In in Browser…", .labelColor),
             row("customer", "ada@example.com · vpn.example.io", .off, isOn: false),
             row("new", nil, .off, isOn: false),
             separator(),

@@ -377,9 +377,9 @@ public struct MenuModel: Equatable {
         case "starting":
             return plain("Connecting…")
         case "needs-login":
-            guard let loginURL else { return plain("Waiting for sign-in link…") }
+            guard let loginURL else { return plain("Preparing sign-in…") }
             return ProfileStatus(
-                segments: [StatusSegment(text: "Needs login — Log in…", style: .warning)], opensURL: loginURL, hasSubmenu: false)
+                segments: [StatusSegment(text: "Sign In in Browser…", style: .warning)], opensURL: loginURL, hasSubmenu: false)
         case "error":
             return plain("Error", .warning)
         case "down":

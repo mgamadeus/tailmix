@@ -280,6 +280,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     private let avatars = AvatarStore()
 
+    /// The connection the user just asked to sign in (added it, started a new
+    /// sign-in, or switched it on): its sign-in page opens by itself as soon
+    /// as the service has the link, once, and only until the time given.
+    private var pendingSignIn: (name: String, until: Date)? {
+        didSet { updateSignInTimer() }
+    }
+    private var signInTimer: Timer?
+
+    private func expectSignIn(for name: String, within seconds: TimeInterval) {
+        pendingSignIn = (name, Date().addingTimeInterval(seconds))
+    }
+
+    /// While a sign-in is expected the service is read every second, so the
+    /// browser opens without the menu being open.
+    private func updateSignInTimer() {
+        if pendingSignIn == nil {
+            signInTimer?.invalidate()
+            signInTimer = nil
+        } else if signInTimer == nil {
+            signInTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshInBackground() }
+            }
+        }
+    }
+
+    private func openPendingSignIn(_ profiles: [Profile]) {
+        guard let pending = pendingSignIn else { return }
+        guard Date() < pending.until, let profile = profiles.first(where: { $0.name == pending.name }) else {
+            pendingSignIn = nil
+            return
+        }
+        if profile.runtimeState == "running" {
+            pendingSignIn = nil
+        } else if profile.runtimeState == "needs-login", !profile.authURL.isEmpty, let url = URL(string: profile.authURL),
+                  url.scheme?.lowercased() == "https" {
+            pendingSignIn = nil
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     /// Account, login server and picture per connection, as last reported:
     /// the daemon knows them only while the connection runs.
     private var identities: [String: ConnectionIdentity] = {
@@ -342,6 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         if let snapshot {
             notifySignIn(snapshot.status.profiles)
+            openPendingSignIn(snapshot.status.profiles)
         }
         if let snapshot {
             let merged = ConnectionIdentity.merged(identities, with: snapshot.status.profiles)
@@ -603,6 +644,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         // Flush with the profile name above, like a two-line row.
         item.attributedTitle = statusTitle(status.segments)
         if let url = status.opensURL {
+            // An action, so it looks like one: the menu's own font and colour
+            // and a symbol, not the small coloured text of a state.
+            item.attributedTitle = nil
+            item.title = status.segments.map(\.text).joined(separator: " · ")
+            item.image = symbolImage("arrow.up.forward.square", description: "Opens the browser")
             item.action = #selector(openURL(_:))
             item.target = self
             item.representedObject = url
@@ -829,6 +875,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         guard !busy, let row = model.profiles.first(where: { $0.name == name }), row.isActionable else { return }
         let connect = !row.isOn
         pendingToggle = (name, connect)
+        // Switching on a connection that is not signed in leads to the sign-in.
+        if connect { expectSignIn(for: name, within: 120) } else if pendingSignIn?.name == name { pendingSignIn = nil }
         perform(connect ? "connect \(name)" : "disconnect \(name)") { client in
             try client.setProfileConnected(name, connect)
         }
@@ -1010,7 +1058,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     // MARK: Connections
 
     @objc private func addConnection() {
-        var information = "Give the connection a name. For a tailnet with its own login server (for example Headscale), enter the server's address; leave it empty for Tailscale. After that, sign in from the menu. The connection uses the routes and DNS names its tailnet offers."
+        var information = "Give the connection a name. For a tailnet with its own login server (for example Headscale), enter the server's address; leave it empty for Tailscale. The sign-in page then opens in your browser. The connection uses the routes and DNS names its tailnet offers."
         if model.isPaused {
             information += "\n\ntailmix is paused and is turned on first."
         }
@@ -1035,6 +1083,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     return
                 }
                 guard let cli = tailmixCommand() else { return }
+                expectSignIn(for: connection.name, within: 600)
                 runAsAdministrator(
                     ConnectionAdmin.addCommand(cli: cli, connection, tailmixIsPaused: model.isPaused),
                     failureTitle: "Could not add \(connection.name)")
@@ -1051,16 +1100,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         while true {
             guard let answer = promptFields(
                 title: "Sign In to \(name)",
-                information: "Starts a new sign-in; the link appears in the menu. Enter a login server only to change it; empty keeps the one this connection uses.",
+                information: "Starts a new sign-in; the sign-in page opens in your browser. Enter a login server only to change it; empty keeps the one this connection uses.",
                 fields: [("Login server", "https://… (empty keeps the current one)", values[0])],
                 confirmTitle: "Sign In")
             else { return }
             values = answer
             do {
                 guard let cli = tailmixCommand() else { return }
-                runAsAdministrator(
-                    try ConnectionAdmin.loginCommand(cli: cli, name: name, loginServer: values[0]),
-                    failureTitle: "Could not start the sign-in for \(name)")
+                let command = try ConnectionAdmin.loginCommand(cli: cli, name: name, loginServer: values[0])
+                expectSignIn(for: name, within: 600)
+                runAsAdministrator(command, failureTitle: "Could not start the sign-in for \(name)")
                 return
             } catch {
                 showError("Check the login server", error)
