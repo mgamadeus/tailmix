@@ -59,6 +59,10 @@ import Testing
         #expect(try ConnectionAdmin.logoutCommand(cli: Self.cli, name: "work") == "'/usr/local/bin/tailmix' ts --profile work logout")
         #expect(try ConnectionAdmin.loginCommand(cli: Self.cli, name: "work")
             == "{ '/usr/local/bin/tailmix' ts --profile work login --timeout=10m >/dev/null 2>&1 & }")
+        #expect(try ConnectionAdmin.routesCommand(cli: Self.cli, name: "work", use: true)
+            == "'/usr/local/bin/tailmix' routes set --profile work --accept-all=true")
+        #expect(try ConnectionAdmin.dnsCommand(cli: Self.cli, name: "work", use: false)
+            == "'/usr/local/bin/tailmix' dns routes set --profile work --accept-all=false")
         #expect(ConnectionAdmin.runningCommand(cli: Self.cli, on: true) == "'/usr/local/bin/tailmix' up")
         #expect(ConnectionAdmin.runningCommand(cli: Self.cli, on: false) == "'/usr/local/bin/tailmix' down")
     }

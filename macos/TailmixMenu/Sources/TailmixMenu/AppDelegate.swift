@@ -530,6 +530,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     connectionMenu.addItem(actionItem("Sign Out…", #selector(signOutConnection(_:)), row.name, enabled: row.isActionable && canChange))
                     connectionMenu.addItem(.separator())
                 }
+                let routes = actionItem("Use Routes of This Tailnet", #selector(toggleRoutes(_:)), row.name, enabled: canChange)
+                routes.state = row.usesRoutes ? .on : .off
+                connectionMenu.addItem(routes)
+                let dns = actionItem("Use DNS Names of This Tailnet", #selector(toggleDNS(_:)), row.name, enabled: canChange)
+                dns.state = row.usesDNS ? .on : .off
+                connectionMenu.addItem(dns)
+                connectionMenu.addItem(.separator())
                 connectionMenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name, enabled: canChange))
                 connectionMenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name, enabled: canChange))
                 connection.submenu = connectionMenu
@@ -1053,6 +1060,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
               let cli = tailmixCommand(), let command = try? ConnectionAdmin.removeCommand(cli: cli, name: name)
         else { return }
         runAsAdministrator(command, failureTitle: "Could not remove \(name)")
+    }
+
+    /// Switches the use of the tailnet's subnet routes for one connection.
+    @objc private func toggleRoutes(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              let row = model.profiles.first(where: { $0.name == name }),
+              let cli = tailmixCommand(),
+              let command = try? ConnectionAdmin.routesCommand(cli: cli, name: name, use: !row.usesRoutes)
+        else { return }
+        runAsAdministrator(command, failureTitle: "Could not change the routes of \(name)")
+    }
+
+    /// Switches the use of the tailnet's DNS names for one connection.
+    @objc private func toggleDNS(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              let row = model.profiles.first(where: { $0.name == name }),
+              let cli = tailmixCommand(),
+              let command = try? ConnectionAdmin.dnsCommand(cli: cli, name: name, use: !row.usesDNS)
+        else { return }
+        runAsAdministrator(command, failureTitle: "Could not change the DNS names of \(name)")
     }
 
     @objc private func toggleRunning() {

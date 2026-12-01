@@ -107,6 +107,16 @@ public enum ConnectionAdmin {
         backgroundLogin(cli: cli, name: try checkedName(name), loginServer: try checkedLoginServer(loginServer))
     }
 
+    /// Whether the connection uses the subnet routes its tailnet offers.
+    public static func routesCommand(cli: String, name: String, use: Bool) throws -> String {
+        "\(quoted(cli)) routes set --profile \(try checkedName(name)) --accept-all=\(use)"
+    }
+
+    /// Whether the connection uses the DNS names its tailnet offers.
+    public static func dnsCommand(cli: String, name: String, use: Bool) throws -> String {
+        "\(quoted(cli)) dns routes set --profile \(try checkedName(name)) --accept-all=\(use)"
+    }
+
     public static func runningCommand(cli: String, on: Bool) -> String {
         "\(quoted(cli)) \(on ? "up" : "down")"
     }

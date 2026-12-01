@@ -125,6 +125,10 @@ public struct ProfileRow: Equatable {
     public var status: ProfileStatus?
     /// False for a raw WireGuard profile, which has no sign-in.
     public var isTailscale: Bool = true
+    /// Whether the connection uses the subnet routes its tailnet offers.
+    public var usesRoutes: Bool = false
+    /// Whether the connection uses the DNS names its tailnet offers.
+    public var usesDNS: Bool = false
 }
 
 public struct ExitNodeChoice: Equatable {
@@ -304,7 +308,8 @@ public struct MenuModel: Equatable {
             errorMessage: profile.lastError.isEmpty ? nil : profile.lastError,
             location: location,
             status: profileStatus(profile, loginURL: loginURL, location: location, now: now, locale: locale, timeZone: timeZone),
-            isTailscale: profile.kind.isEmpty || profile.kind == "tailscale")
+            isTailscale: profile.kind.isEmpty || profile.kind == "tailscale",
+            usesRoutes: profile.acceptAllRoutes, usesDNS: profile.acceptAllDNSRoutes)
     }
 
     /// A profile's second row. The first matching rule wins: an error, then
