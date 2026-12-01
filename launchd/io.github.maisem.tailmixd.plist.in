@@ -9,6 +9,7 @@
     <string>@INSTALL_ROOT@/current/tailmixd</string>
     <string>-state=@STATE_DIR@/state.json</string>
     <string>-socket-dir=/var/run/tailmix</string>
+    <string>-auto-update=false</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
