@@ -133,41 +133,114 @@ final class MenuHeaderView: NSView {
     }
 }
 
-/// One connection: its picture, its name over the account and login server,
-/// and its switch on the right. Clicking anywhere on the row, or the switch,
-/// calls onToggle. The row draws the menu's selection when its item is
-/// highlighted, by the keyboard or the pointer, so Return (which sends the
-/// item's action) has a visible target.
+/// A button drawn by hand, for the same reason as MenuToggle: controls in a
+/// menu are never in a key window. It only draws; its row takes the clicks.
+final class MenuPill: NSView {
+    static let height: CGFloat = 22
+    private let title: String
+    private let isPrimary: Bool
+    private let isEnabled: Bool
+    var isHighlighted = false {
+        didSet { if isHighlighted != oldValue { needsDisplay = true } }
+    }
+
+    private static let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+
+    static func width(for title: String) -> CGFloat {
+        ceil(NSAttributedString(string: title, attributes: [.font: font]).size().width) + 20
+    }
+
+    init(title: String, isPrimary: Bool, isEnabled: Bool = true) {
+        self.title = title
+        self.isPrimary = isPrimary
+        self.isEnabled = isEnabled
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.width(for: title), height: Self.height))
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let alpha: CGFloat = isEnabled ? 1 : 0.45
+        let fill: NSColor
+        let text: NSColor
+        if isHighlighted {
+            // On the row's selection, which is the accent colour.
+            fill = .white.withAlphaComponent(isPrimary ? 0.95 : 0.25)
+            text = isPrimary ? .controlAccentColor : .white
+        } else if isPrimary {
+            fill = .controlAccentColor
+            text = .white
+        } else {
+            fill = NSColor.labelColor.withAlphaComponent(0.1)
+            text = .labelColor
+        }
+        fill.withAlphaComponent(fill.alphaComponent * alpha).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        let string = NSAttributedString(string: title, attributes: [
+            .font: Self.font, .foregroundColor: text.withAlphaComponent(text.alphaComponent * alpha),
+        ])
+        let size = string.size()
+        string.draw(at: NSPoint(x: round((bounds.width - size.width) / 2), y: round((bounds.height - size.height) / 2)))
+    }
+}
+
+/// One connection: its picture, its name over its state in words, and at the
+/// right end its switch or, while it waits for a sign-in, a button. Only that
+/// control takes clicks. The rest of the row belongs to the item's submenu,
+/// which opens when the row is highlighted, so a click on the row never
+/// switches the connection. The row draws the menu's selection itself.
 final class ConnectionRowView: NSView {
+    enum Accessory: Equatable {
+        case toggle(isOn: Bool)
+        case button(title: String, isPrimary: Bool)
+    }
+
     /// From the row's left edge to its text, past the picture.
     static let textInset = MenuMetrics.leadingInset + pictureSize + 9
     static let pictureSize: CGFloat = 24
+    private static let chevronWidth: CGFloat = 7
+    private static let chevronGap: CGFloat = 9
 
     private let isEnabled: Bool
-    private let onToggle: () -> Void
+    private let stateIsWarning: Bool
+    private let onAccessory: () -> Void
     private let label: NSTextField
-    private let detailLabel: NSTextField?
-    private let toggleView: MenuToggle
+    private let stateLabel: NSTextField
+    private let accessoryView: NSView
+    private let showsChevron: Bool
 
-    init(name: String, detail: String?, picture: NSImage, isOn: Bool, isEnabled: Bool, toolTip: String?,
-         onToggle: @escaping () -> Void) {
+    init(name: String, stateLine: String, stateIsWarning: Bool, picture: NSImage, accessory: Accessory,
+         isEnabled: Bool, showsChevron: Bool = true, toolTip: String?, onAccessory: @escaping () -> Void) {
         self.isEnabled = isEnabled
-        self.onToggle = onToggle
+        self.stateIsWarning = stateIsWarning
+        self.onAccessory = onAccessory
+        self.showsChevron = showsChevron
 
-        let label = menuLabel(name, font: MenuMetrics.titleFont,
-                              color: isEnabled ? .labelColor : .disabledControlTextColor)
+        let label = menuLabel(name, font: MenuMetrics.titleFont, color: .labelColor)
         self.label = label
-        let detailLabel = detail.map { menuLabel($0, font: MenuMetrics.smallFont, color: .secondaryLabelColor) }
-        self.detailLabel = detailLabel
-        let toggle = MenuToggle(isOn: isOn, isEnabled: isEnabled)
-        self.toggleView = toggle
-        let switchSize = MenuToggle.size
-        let gap: CGFloat = 16
+        let stateLabel = menuLabel(stateLine, font: MenuMetrics.smallFont, color: .secondaryLabelColor)
+        self.stateLabel = stateLabel
+        let control: NSView
+        let accessibilityAction: String
+        switch accessory {
+        case .toggle(let isOn):
+            control = MenuToggle(isOn: isOn, isEnabled: isEnabled)
+            accessibilityAction = isOn ? "on" : "off"
+        case .button(let title, let isPrimary):
+            control = MenuPill(title: title, isPrimary: isPrimary, isEnabled: isEnabled)
+            accessibilityAction = title
+        }
+        self.accessoryView = control
+        let controlSize = control.frame.size
+        let gap: CGFloat = 14
         let labelHeight = ceil(label.intrinsicContentSize.height)
-        let detailHeight = detailLabel.map { ceil($0.intrinsicContentSize.height) } ?? 0
-        let textWidth = ceil(max(label.intrinsicContentSize.width, detailLabel?.intrinsicContentSize.width ?? 0))
-        let width = Self.textInset + textWidth + gap + switchSize.width + MenuMetrics.trailingInset
-        let height: CGFloat = detailLabel == nil ? 30 : 40
+        let stateHeight = ceil(stateLabel.intrinsicContentSize.height)
+        let textWidth = ceil(max(label.intrinsicContentSize.width, stateLabel.intrinsicContentSize.width))
+        let trailing = MenuMetrics.trailingInset + (showsChevron ? Self.chevronWidth + Self.chevronGap : 0)
+        let width = Self.textInset + textWidth + gap + controlSize.width + trailing
+        let height: CGFloat = 42
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
         autoresizingMask = [.width]
         self.toolTip = toolTip
@@ -179,71 +252,272 @@ final class ConnectionRowView: NSView {
         image.setAccessibilityElement(false)
         addSubview(image)
 
-        let switchX = width - MenuMetrics.trailingInset - switchSize.width
-        toggle.frame = NSRect(x: switchX, y: floor((height - switchSize.height) / 2),
-                              width: switchSize.width, height: switchSize.height)
-        toggle.autoresizingMask = [.minXMargin]
-        let textAreaWidth = switchX - gap - Self.textInset
-        let textHeight = labelHeight + detailHeight
-        let bottom = floor((height - textHeight) / 2)
-        label.frame = NSRect(x: Self.textInset, y: bottom + detailHeight, width: textAreaWidth, height: labelHeight)
-        label.autoresizingMask = [.width]
-        addSubview(label)
-        if let detailLabel {
-            detailLabel.frame = NSRect(x: Self.textInset, y: bottom, width: textAreaWidth, height: detailHeight)
-            detailLabel.autoresizingMask = [.width]
-            addSubview(detailLabel)
+        let controlX = width - trailing - controlSize.width
+        control.frame = NSRect(x: controlX, y: floor((height - controlSize.height) / 2),
+                               width: controlSize.width, height: controlSize.height)
+        control.autoresizingMask = [.minXMargin]
+        let textAreaWidth = controlX - gap - Self.textInset
+        let bottom = floor((height - labelHeight - stateHeight) / 2)
+        label.frame = NSRect(x: Self.textInset, y: bottom + stateHeight, width: textAreaWidth, height: labelHeight)
+        stateLabel.frame = NSRect(x: Self.textInset, y: bottom, width: textAreaWidth, height: stateHeight)
+        for text in [label, stateLabel] {
+            text.autoresizingMask = [.width]
+            addSubview(text)
         }
-        addSubview(toggle)
+        addSubview(control)
 
         setAccessibilityElement(true)
-        setAccessibilityRole(.checkBox)
-        setAccessibilitySubrole(.toggle)
-        setAccessibilityLabel(detail.map { "\(name), \($0)" } ?? name)
-        setAccessibilityValue(isOn)
+        if case .toggle(let isOn) = accessory {
+            setAccessibilityRole(.checkBox)
+            setAccessibilitySubrole(.toggle)
+            setAccessibilityValue(isOn)
+        } else {
+            setAccessibilityRole(.button)
+        }
+        setAccessibilityLabel("\(name), \(stateLine), \(accessibilityAction)")
         setAccessibilityEnabled(isEnabled)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    private var isHighlighted: Bool { isEnabled && (enclosingMenuItem?.isHighlighted ?? false) }
+    private var isHighlighted: Bool { enclosingMenuItem?.isHighlighted ?? false }
 
     override func viewWillDraw() {
         super.viewWillDraw()
-        label.textColor = !isEnabled ? .disabledControlTextColor
-            : isHighlighted ? .selectedMenuItemTextColor : .labelColor
-        detailLabel?.textColor = isHighlighted ? NSColor.selectedMenuItemTextColor.withAlphaComponent(0.8) : .secondaryLabelColor
-        toggleView.isHighlighted = isHighlighted
+        let highlighted = isHighlighted
+        label.textColor = highlighted ? .selectedMenuItemTextColor : .labelColor
+        stateLabel.textColor = highlighted ? NSColor.selectedMenuItemTextColor.withAlphaComponent(0.85)
+            : stateIsWarning ? .systemOrange : .secondaryLabelColor
+        (accessoryView as? MenuToggle)?.isHighlighted = highlighted
+        (accessoryView as? MenuPill)?.isHighlighted = highlighted
     }
 
-    /// The rounded, inset selection of native menu items since macOS 11.
     override func draw(_ dirtyRect: NSRect) {
-        guard isHighlighted else { return }
-        NSColor.selectedContentBackgroundColor.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 6, yRadius: 6).fill()
+        let highlighted = isHighlighted
+        if highlighted {
+            // The rounded, inset selection of native menu items since macOS 11.
+            NSColor.selectedContentBackgroundColor.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 6, yRadius: 6).fill()
+        }
+        guard showsChevron else { return }
+        // The mark of a row that opens something, as native submenu items have.
+        let x = bounds.maxX - MenuMetrics.trailingInset - Self.chevronWidth + 1.5
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: x, y: bounds.midY + 4.5))
+        path.line(to: NSPoint(x: x + 4.5, y: bounds.midY))
+        path.line(to: NSPoint(x: x, y: bounds.midY - 4.5))
+        path.lineWidth = 1.6
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        (highlighted ? NSColor.selectedMenuItemTextColor : NSColor.tertiaryLabelColor).setStroke()
+        path.stroke()
     }
 
     // Take the click instead of letting the menu treat it as a selection.
     override func mouseDown(with event: NSEvent) {}
 
     override func mouseUp(with event: NSEvent) {
-        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        toggle()
+        guard accessoryView.frame.insetBy(dx: -8, dy: -8).contains(convert(event.locationInWindow, from: nil)) else { return }
+        press()
     }
 
     override func accessibilityPerformPress() -> Bool {
         guard isEnabled else { return false }
-        toggle()
+        press()
         return true
     }
 
     /// The handler rebuilds the menu that owns this view, so it runs after
     /// the current event finishes.
-    private func toggle() {
+    private func press() {
         guard isEnabled else { return }
-        let onToggle = self.onToggle
-        DispatchQueue.main.async { onToggle() }
+        let onAccessory = self.onAccessory
+        DispatchQueue.main.async { onAccessory() }
+    }
+}
+
+/// The head of a connection's submenu: its picture, its name and who is
+/// signed in where. Not clickable.
+final class ConnectionInfoView: NSView {
+    init(name: String, detail: String, picture: NSImage) {
+        let title = menuLabel(name, font: .systemFont(ofSize: MenuMetrics.titleFont.pointSize, weight: .semibold), color: .labelColor)
+        let sub = menuLabel(detail, font: MenuMetrics.smallFont, color: .secondaryLabelColor)
+        let titleHeight = ceil(title.intrinsicContentSize.height)
+        let subHeight = detail.isEmpty ? 0 : ceil(sub.intrinsicContentSize.height)
+        let inset = MenuMetrics.leadingInset
+        let textX = inset + ConnectionRowView.pictureSize + 9
+        let textWidth = ceil(max(title.intrinsicContentSize.width, detail.isEmpty ? 0 : sub.intrinsicContentSize.width))
+        let height: CGFloat = 44
+        super.init(frame: NSRect(x: 0, y: 0, width: textX + textWidth + MenuMetrics.trailingInset, height: height))
+        autoresizingMask = [.width]
+        let image = NSImageView(frame: NSRect(x: inset, y: floor((height - ConnectionRowView.pictureSize) / 2),
+                                              width: ConnectionRowView.pictureSize, height: ConnectionRowView.pictureSize))
+        image.image = picture
+        image.setAccessibilityElement(false)
+        addSubview(image)
+        let bottom = floor((height - titleHeight - subHeight) / 2)
+        title.frame = NSRect(x: textX, y: bottom + subHeight, width: textWidth, height: titleHeight)
+        title.autoresizingMask = [.width]
+        addSubview(title)
+        if !detail.isEmpty {
+            sub.frame = NSRect(x: textX, y: bottom, width: textWidth, height: subHeight)
+            sub.autoresizingMask = [.width]
+            addSubview(sub)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(detail.isEmpty ? name : "\(name), \(detail)")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+
+/// Something that is in the way, at the top of the menu: one sentence and
+/// the one button that fixes it.
+final class MenuBannerView: NSView {
+    enum Tone { case warning, info }
+
+    static let menuWidth: CGFloat = 300
+    private let pill: MenuPill?
+    private let onPress: (() -> Void)?
+    private let tone: Tone
+    private let box: NSRect
+
+    init(title: String, text: String, button: String?, tone: Tone, isEnabled: Bool = true, onPress: (() -> Void)? = nil) {
+        self.tone = tone
+        self.onPress = button == nil ? nil : onPress
+        let outer: CGFloat = 8
+        let inner: CGFloat = 10
+        let width = Self.menuWidth
+        let textWidth = width - 2 * outer - 2 * inner
+        let titleLabel = menuLabel(title, font: .systemFont(ofSize: MenuMetrics.titleFont.pointSize, weight: .semibold), color: .labelColor)
+        let body = NSTextField(wrappingLabelWithString: text)
+        body.font = MenuMetrics.smallFont
+        body.textColor = .labelColor
+        body.isSelectable = false
+        body.setAccessibilityElement(false)
+        body.preferredMaxLayoutWidth = textWidth
+        let titleHeight = ceil(titleLabel.intrinsicContentSize.height)
+        let bodyHeight = ceil(body.sizeThatFits(NSSize(width: textWidth, height: 1000)).height)
+        let pill = button.map { MenuPill(title: $0, isPrimary: true, isEnabled: isEnabled) }
+        self.pill = pill
+        let pillHeight = pill == nil ? 0 : MenuPill.height + 8
+        let boxHeight = inner + titleHeight + 2 + bodyHeight + pillHeight + inner
+        let height = boxHeight + 6
+        box = NSRect(x: outer, y: 3, width: width - 2 * outer, height: boxHeight)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        autoresizingMask = [.width]
+
+        var y = box.maxY - inner - titleHeight
+        titleLabel.frame = NSRect(x: outer + inner, y: y, width: textWidth, height: titleHeight)
+        addSubview(titleLabel)
+        y -= 2 + bodyHeight
+        body.frame = NSRect(x: outer + inner, y: y, width: textWidth, height: bodyHeight)
+        addSubview(body)
+        if let pill {
+            pill.setFrameOrigin(NSPoint(x: outer + inner, y: box.minY + inner))
+            addSubview(pill)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(button == nil ? .staticText : .button)
+        setAccessibilityLabel([title, text, button].compactMap { $0 }.joined(separator: ". "))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let color: NSColor = tone == .warning ? .systemOrange : .controlAccentColor
+        let path = NSBezierPath(roundedRect: NSRect(x: box.minX, y: box.minY, width: bounds.width - 2 * box.minX, height: box.height),
+                                xRadius: 8, yRadius: 8)
+        color.withAlphaComponent(0.16).setFill()
+        path.fill()
+        color.withAlphaComponent(0.35).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        guard let pill, pill.frame.insetBy(dx: -6, dy: -6).contains(convert(event.locationInWindow, from: nil)) else { return }
+        press()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard onPress != nil else { return false }
+        press()
+        return true
+    }
+
+    private func press() {
+        guard let onPress else { return }
+        enclosingMenuItem?.menu?.cancelTracking()
+        DispatchQueue.main.async { onPress() }
+    }
+}
+
+/// The menu before the first connection: what a connection is and the one
+/// button that adds one.
+final class MenuEmptyView: NSView {
+    private let pill: MenuPill
+    private let onPress: () -> Void
+
+    init(title: String, text: String, button: String, isEnabled: Bool, onPress: @escaping () -> Void) {
+        self.onPress = onPress
+        let width = MenuBannerView.menuWidth
+        let textWidth = width - 52
+        let titleLabel = menuLabel(title, font: .systemFont(ofSize: MenuMetrics.titleFont.pointSize + 1, weight: .semibold), color: .labelColor)
+        titleLabel.alignment = .center
+        let body = NSTextField(wrappingLabelWithString: text)
+        body.font = MenuMetrics.smallFont
+        body.textColor = .secondaryLabelColor
+        body.alignment = .center
+        body.isSelectable = false
+        body.setAccessibilityElement(false)
+        let titleHeight = ceil(titleLabel.intrinsicContentSize.height)
+        let bodyHeight = ceil(body.sizeThatFits(NSSize(width: textWidth, height: 1000)).height)
+        pill = MenuPill(title: button, isPrimary: true, isEnabled: isEnabled)
+        let height = 18 + titleHeight + 6 + bodyHeight + 12 + MenuPill.height + 16
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        autoresizingMask = [.width]
+        var y = height - 18 - titleHeight
+        titleLabel.frame = NSRect(x: 26, y: y, width: textWidth, height: titleHeight)
+        titleLabel.autoresizingMask = [.width]
+        addSubview(titleLabel)
+        y -= 6 + bodyHeight
+        body.frame = NSRect(x: 26, y: y, width: textWidth, height: bodyHeight)
+        body.autoresizingMask = [.width]
+        addSubview(body)
+        pill.setFrameOrigin(NSPoint(x: round((width - pill.frame.width) / 2), y: 16))
+        pill.autoresizingMask = [.minXMargin, .maxXMargin]
+        addSubview(pill)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("\(title). \(text). \(button)")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        guard pill.frame.insetBy(dx: -6, dy: -6).contains(convert(event.locationInWindow, from: nil)) else { return }
+        press()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        press()
+        return true
+    }
+
+    private func press() {
+        enclosingMenuItem?.menu?.cancelTracking()
+        let onPress = self.onPress
+        DispatchQueue.main.async { onPress() }
     }
 }
 /// A switch drawn by hand. NSSwitch draws its "on" track in the accent

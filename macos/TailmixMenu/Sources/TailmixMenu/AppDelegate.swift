@@ -202,6 +202,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private static let rememberedExitNodeKey = "LastExitNode"
     private static let sentNotificationsKey = "signInNotificationsSent"
     private static let socketDirectoryKey = "SocketDirectory"
+    private static let identitiesKey = "connectionIdentities"
+    private static let badgePerConnectionKey = "BadgePerConnection"
+    private static let notifySignInKey = "NotifySignIn"
+    private static let safetyCheckKey = "SafetyCheck"
+    private static let safetyTurnedOffKey = "SafetyTurnedOffAt"
+    private static let safetyReportKey = "SafetyReport"
+    private static let setUpDoneKey = "SetUpDone"
     private static let backgroundRefreshInterval: TimeInterval = 10
     private static let openMenuRefreshInterval: TimeInterval = 1
 
@@ -218,6 +225,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var openMenuTimer: Timer?
     /// What the status item currently shows, so refreshes skip no-op updates.
     private var shownIcon: IconState?
+    private var shownGlyph: MenuBarGlyph?
+    private var shownStyleIsBadges: Bool?
     private var shownAppearance: NSAppearance.Name?
     private var shownNames: [String] = []
     private var busy = false
@@ -231,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var lastError: Error?
     private var model = MenuModel.build(snapshot: nil, error: nil, currentUID: "", remembered: nil)
     private let currentUID = String(getuid())
+    private let avatars = AvatarStore()
 
     private var socketDirectory: String {
         if let configured = UserDefaults.standard.string(forKey: Self.socketDirectoryKey), !configured.isEmpty {
@@ -253,6 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: [Self.notifySignInKey: true, Self.safetyCheckKey: true])
+        installMainMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         menu.delegate = self
         menu.autoenablesItems = false
@@ -267,29 +279,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             if self.openSubmenus == 0 { self.rebuildMenu() } else { self.rebuildPending = true }
         }
         refreshNow()
-        if serviceNeed == .install {
-            // A first start on this Mac: offer the service without a search through the menu.
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.installService() } }
+        if !model.profiles.isEmpty { UserDefaults.standard.set(true, forKey: Self.setUpDoneKey) }
+        let firstStart = model.isDaemonReachable && model.profiles.isEmpty && !UserDefaults.standard.bool(forKey: Self.setUpDoneKey)
+        if serviceNeed == .install || firstStart {
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.showSetUp() } }
         }
         timer = Timer.scheduledTimer(withTimeInterval: Self.backgroundRefreshInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshInBackground() }
         }
     }
 
-    // MARK: Refreshing
+    /// A development aid: reads the service once, builds the menu as the app
+    /// would and says what it holds, without showing anything:
+    ///   TAILMIX_MENU_DESCRIBE=1 tailmix.app/Contents/MacOS/TailmixMenu
+    func describeMenu() -> String {
+        UserDefaults.standard.register(defaults: [Self.notifySignInKey: true, Self.safetyCheckKey: true])
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        menu.autoenablesItems = false
+        menu.showsStateColumn = false
+        installedServiceVersion = readInstalledServiceVersion()
+        refreshNow()
+        rebuildMenu()
+        func describe(_ menu: NSMenu, indent: String) -> [String] {
+            menu.items.flatMap { item -> [String] in
+                var text: String
+                if item.isSeparatorItem {
+                    text = "----"
+                } else if let view = item.view {
+                    text = "[\(type(of: view))] \(view.accessibilityLabel() ?? "")"
+                } else {
+                    text = item.title + (item.state == .on ? "  (checked)" : "") + (item.isEnabled ? "" : "  (disabled)")
+                }
+                if item.submenu != nil { text += "  >" }
+                return [indent + text] + (item.submenu.map { describe($0, indent: indent + "      ") } ?? [])
+            }
+        }
+        let icon = statusItem.button?.image?.accessibilityDescription ?? "none"
+        let lines = ["icon: \(icon)", "service: \(serviceNeed)", "settings: \(settingsState)", "set-up: \(setUpState)"]
+        return (lines + describe(menu, indent: "")).joined(separator: "\n")
+    }
 
-    private let avatars = AvatarStore()
+    /// An app without a Dock icon still needs a main menu: Cut, Copy, Paste
+    /// and Close reach a window's text fields through its key equivalents.
+    private func installMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit tailmix", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+        NSApp.mainMenu = main
+    }
 
-    /// The connection the user just asked to sign in (added it, started a new
-    /// sign-in, or switched it on): its sign-in page opens by itself as soon
-    /// as the service has the link, once, and only until the time given.
-    private var pendingSignIn: (name: String, until: Date)? {
+    // MARK: Signing in
+
+    /// The connection whose sign-in the user asked for (added it, pressed
+    /// Sign In, switched it on): its sign-in page opens by itself as soon as
+    /// the service has the link, once. The row says so until the connection
+    /// is on or the time is up.
+    private var pendingSignIn: (name: String, until: Date, opened: Bool, renews: Bool)? {
         didSet { updateSignInTimer() }
     }
     private var signInTimer: Timer?
 
-    private func expectSignIn(for name: String, within seconds: TimeInterval) {
-        pendingSignIn = (name, Date().addingTimeInterval(seconds))
+    /// renews: the connection is on and gets a new sign-in.
+    private func expectSignIn(for name: String, within seconds: TimeInterval, renews: Bool = false) {
+        pendingSignIn = (name, Date().addingTimeInterval(seconds), false, renews)
     }
 
     /// While a sign-in is expected the service is read every second, so the
@@ -305,20 +376,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
-    private func openPendingSignIn(_ profiles: [Profile]) {
+    private static func signInURL(_ profile: Profile) -> URL? {
+        guard !profile.authURL.isEmpty, let url = URL(string: profile.authURL), url.scheme?.lowercased() == "https" else { return nil }
+        return url
+    }
+
+    private func followPendingSignIn(_ profiles: [Profile]) {
         guard let pending = pendingSignIn else { return }
         guard Date() < pending.until, let profile = profiles.first(where: { $0.name == pending.name }) else {
             pendingSignIn = nil
             return
         }
-        if profile.runtimeState == "running" {
+        let isOn = profile.runtimeState == "running"
+        if !pending.opened {
+            if let url = Self.signInURL(profile) {
+                pendingSignIn?.opened = true
+                NSWorkspace.shared.open(url)
+            } else if isOn && !pending.renews {
+                // It needed no sign-in.
+                pendingSignIn = nil
+            }
+        } else if isOn && profile.authURL.isEmpty {
             pendingSignIn = nil
-        } else if profile.runtimeState == "needs-login", !profile.authURL.isEmpty, let url = URL(string: profile.authURL),
-                  url.scheme?.lowercased() == "https" {
-            pendingSignIn = nil
-            NSWorkspace.shared.open(url)
         }
     }
+
+    /// The row's "Sign In" and "Open Again" and the menu's "Sign In Again…".
+    private func signIn(_ name: String, renews: Bool = false) {
+        menu.cancelTracking()
+        if !renews, let profile = snapshot?.status.profiles.first(where: { $0.name == name }), let url = Self.signInURL(profile) {
+            pendingSignIn = (name, Date().addingTimeInterval(600), true, false)
+            NSWorkspace.shared.open(url)
+            rebuildModel()
+            return
+        }
+        expectSignIn(for: name, within: 600, renews: renews)
+        perform("start the sign-in for \(name)") { client in
+            try client.startSignIn(name)
+        }
+    }
+
+    // MARK: Refreshing
 
     /// Account, login server and picture per connection, as last reported:
     /// the daemon knows them only while the connection runs.
@@ -332,8 +430,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
         }
     }
-
-    private static let identitiesKey = "connectionIdentities"
 
     private var rememberedExitNode: ExitNodeRef? {
         get {
@@ -382,14 +478,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         if let snapshot {
             notifySignIn(snapshot.status.profiles)
-            openPendingSignIn(snapshot.status.profiles)
-        }
-        if let snapshot {
+            followPendingSignIn(snapshot.status.profiles)
             let merged = ConnectionIdentity.merged(identities, with: snapshot.status.profiles)
             if merged != identities { identities = merged }
+            if !snapshot.status.profiles.isEmpty { UserDefaults.standard.set(true, forKey: Self.setUpDoneKey) }
+            addWindow?.update(profiles: snapshot.status.profiles)
         }
-        let next = MenuModel.build(snapshot: snapshot, error: error, currentUID: currentUID, remembered: rememberedExitNode,
-                                   identities: identities)
+        rebuildModel()
+        updateWindows()
+    }
+
+    /// Builds what the menu shows from the last reading and redraws what changed.
+    private func rebuildModel() {
+        let next = MenuModel.build(snapshot: snapshot, error: lastError, currentUID: currentUID, remembered: rememberedExitNode,
+                                   identities: identities, signingIn: pendingSignIn?.name)
         updateIcon(next)
         if next != model || menu.items.isEmpty {
             model = next
@@ -425,7 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         openMenuTimer = timer
     }
 
-    /// Profile rows draw their own highlight; redraw them as it moves.
+    /// Connection rows draw their own highlight; redraw them as it moves.
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
         for case let view as ConnectionRowView in menu.items.compactMap(\.view) {
             view.needsDisplay = true
@@ -450,36 +552,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         rebuildMenu()
     }
 
-    // MARK: Building the menu
+    // MARK: The menu bar icon
+
+    private var showsBadgePerConnection: Bool { UserDefaults.standard.bool(forKey: Self.badgePerConnectionKey) }
 
     /// Updates the status item only when something visible changed. The item
-    /// has no tooltip; the image's accessibility description names each
-    /// profile's state instead.
-    private func updateIcon(_ next: MenuModel) {
+    /// has no tooltip; the image's accessibility description says the state.
+    private func updateIcon(_ next: MenuModel, force: Bool = false) {
         guard let button = statusItem.button else { return }
         let appearance = button.effectiveAppearance.name
         let names = next.profiles.map(\.name)
-        guard next.icon != shownIcon || appearance != shownAppearance || names != shownNames else { return }
+        let badges = showsBadgePerConnection
+        guard force || next.icon != shownIcon || next.glyph != shownGlyph || badges != shownStyleIsBadges
+                || appearance != shownAppearance || names != shownNames else { return }
         shownIcon = next.icon
+        shownGlyph = next.glyph
+        shownStyleIsBadges = badges
         shownAppearance = appearance
         shownNames = names
-        switch next.icon {
-        case .unavailable:
+        if case .unavailable = next.icon {
             button.image = symbolImage("exclamationmark.triangle", description: "tailmix is not running")
             button.appearsDisabled = true
-        case .paused:
-            button.image = symbolImage("pause.circle", description: "tailmix is paused")
-            button.appearsDisabled = true
-        case .badges(let badges) where badges.isEmpty:
-            // An empty badge image would leave nothing to click.
-            button.image = symbolImage("network", description: "tailmix: no profiles")
-            button.appearsDisabled = false
-        case .badges(let badges):
-            button.image = BadgeIcon.image(
-                badges, appearance: button.effectiveAppearance,
-                description: BadgeIcon.accessibilityDescription(badges, names: names))
-            button.appearsDisabled = false
+            return
         }
+        if badges, case .badges(let list) = next.icon, !list.isEmpty {
+            button.image = BadgeIcon.image(
+                list, appearance: button.effectiveAppearance,
+                description: BadgeIcon.accessibilityDescription(list, names: names))
+            button.appearsDisabled = false
+            return
+        }
+        button.image = StatusGlyph.image(next.glyph, appearance: button.effectiveAppearance)
+        // Thin and pale while nothing is connected.
+        button.appearsDisabled = next.glyph == .off
     }
 
     private func symbolImage(_ symbol: String, description: String) -> NSImage? {
@@ -489,88 +594,106 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return image
     }
 
+    // MARK: Building the menu
+
+    /// tailmix is off and may not be turned on: another client is connected.
+    private var isBlocked: Bool { model.isPaused && model.otherClientConnected }
+
     private func rebuildMenu() {
         menu.removeAllItems()
         exitNodeRow = nil
         let header = NSMenuItem()
         header.view = MenuHeaderView(
             title: model.header.title, status: busy ? "Working…" : model.header.status,
-            isOn: model.header.isOn, isEnabled: !busy,
+            isOn: model.header.isOn, isEnabled: !busy && !isBlocked,
             onToggle: { [weak self] in self?.toggleRunning() })
         // An enabled item lets the view take the click on its switch.
         header.isEnabled = model.header.isOn != nil
         menu.addItem(header)
+        addNotices()
 
-        if !model.isDaemonReachable {
-            if let lastError, !(lastError is TransportError) {
-                menu.addItem(disabledItem("\(lastError)", indent: 1))
-            } else if serviceNeed == .none {
-                menu.addItem(disabledItem("Start it with: sudo launchctl kickstart system/io.github.maisem.tailmixd", indent: 1))
-            }
-            addServiceItem()
-        } else {
-            addServiceItem()
-            if model.needsOperator {
+        if model.isDaemonReachable {
+            menu.addItem(.separator())
+            if model.profiles.isEmpty {
+                let empty = NSMenuItem()
+                empty.view = MenuEmptyView(
+                    title: "Add your first connection",
+                    text: "A connection is one tailnet. You can add several and have them on at the same time.",
+                    button: "Add Connection…", isEnabled: !busy,
+                    onPress: { [weak self] in self?.showAddConnection() })
+                menu.addItem(empty)
+            } else {
+                addConnections()
                 menu.addItem(.separator())
-                let allow = NSMenuItem(title: "Allow \(NSUserName()) to Control tailmix…", action: #selector(authorizeOperator), keyEquivalent: "")
-                allow.target = self
-                allow.toolTip = model.operatorName.map { "The operator is currently \($0)." }
-                    ?? "Connecting profiles and choosing exit nodes requires administrator approval once."
-                menu.addItem(allow)
+                let add = actionItem("Add Connection…", #selector(showAddConnection))
+                add.image = symbolImage("plus", description: "")
+                menu.addItem(add)
             }
-            addWarnings()
-            addProfiles()
-            addConnectionManagement()
-            addExitNodes()
+            if model.exitNode != nil {
+                if model.profiles.isEmpty { menu.addItem(.separator()) }
+                addExitNodes()
+            }
         }
 
         menu.addItem(.separator())
-        let settings = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
-        let settingsMenu = NSMenu()
-        settingsMenu.delegate = self
-        settingsMenu.autoenablesItems = false
-        let login = NSMenuItem(title: "Open at Login", action: #selector(toggleOpenAtLogin), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        settingsMenu.addItem(login)
-        settings.submenu = settingsMenu
+        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        settings.target = self
         menu.addItem(settings)
-        let quit = NSMenuItem(title: "Quit tailmix", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quit)
+        menu.addItem(NSMenuItem(title: "Quit tailmix", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         layOutExitNodeValue()
     }
 
-    private func addProfiles() {
-        menu.addItem(.separator())
-        if model.profiles.isEmpty {
-            menu.addItem(disabledItem("No connections yet", indent: 1))
-            return
-        }
-        for row in model.profiles {
-            let name = row.name
-            let isEnabled = row.isActionable && !busy
-            let isOn = pendingToggle.flatMap { $0.name == name ? $0.isOn : nil } ?? row.isOn
-            // The action lets Return toggle the highlighted row; clicks go
-            // to the view.
-            let item = NSMenuItem(title: name, action: #selector(toggleProfileItem(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = name
-            item.isEnabled = isEnabled
-            let detail = row.identity.flatMap { $0.isEmpty ? nil : $0.summary }
-            item.view = ConnectionRowView(
-                name: name, detail: detail,
-                picture: avatars.image(name: name, pictureURL: row.identity?.pictureURL ?? "", indicator: row.indicator),
-                isOn: isOn, isEnabled: isEnabled, toolTip: row.errorMessage,
-                onToggle: { [weak self] in self?.toggleProfile(named: name) })
+    /// What is in the way, at the top: one sentence each and the one button
+    /// that fixes it.
+    private func addNotices() {
+        func notice(_ title: String, _ text: String, _ button: String?, _ tone: MenuBannerView.Tone, _ action: (() -> Void)? = nil) {
+            let item = NSMenuItem()
+            item.view = MenuBannerView(title: title, text: text, button: button, tone: tone, isEnabled: !busy, onPress: action)
             menu.addItem(item)
-            if let status = row.status {
-                menu.addItem(profileStatusItem(status, for: row))
+        }
+        switch serviceNeed {
+        case .install:
+            notice("Background service missing",
+                   "tailmix keeps its connections in a background service. Installing it asks for your Mac password once.",
+                   "Install Service", .info) { [weak self] in self?.installService() }
+        case .repair:
+            notice("The background service does not answer",
+                   "It is installed again and started. Connections and settings are kept.",
+                   "Repair Service", .warning) { [weak self] in self?.installService() }
+        case .update:
+            notice("Update ready",
+                   "The app was updated; its background service was not yet. Connections pause for a few seconds.",
+                   "Update Service", .info) { [weak self] in self?.installService() }
+        case .none:
+            if !model.isDaemonReachable {
+                let words = (lastError.map { $0 is TransportError ? nil : "\($0)" } ?? nil) ?? "This copy of the app carries no service to install."
+                notice("The background service is not running", words, nil, .warning)
             }
         }
+        guard model.isDaemonReachable else { return }
+        if model.needsOperator {
+            let who = model.operatorName.map { "Right now only \($0) may." } ?? "Right now nobody may without a password."
+            notice("Allow \(NSUserName()) to change tailmix",
+                   "One user of this Mac manages the connections without a password. \(who) Your Mac password is needed once.",
+                   "Allow \(NSUserName())…", .info) { [weak self] in self?.authorizeOperator() }
+        }
+        if isBlocked {
+            notice("Tailscale is connected",
+                   "Two clients at the same time cut the internet connection. Disconnect Tailscale to use tailmix.",
+                   "Disconnect Tailscale and Turn On", .warning) { [weak self] in self?.disconnectOtherClient(thenTurnOn: true) }
+        } else if model.isPaused, safetyTurnedOffAt != nil {
+            notice("tailmix turned itself off",
+                   "After it was turned on, this Mac could not reach the internet. It stays off until you turn it on.",
+                   "Try Again", .warning) { [weak self] in self?.turnOn() }
+        } else if model.isPaused, model.offReason == "other_client" {
+            notice("tailmix turned itself off",
+                   "Another Tailscale client connected on this Mac. It is disconnected now.",
+                   "Turn On", .warning) { [weak self] in self?.turnOn() }
+        }
+        if !model.isPaused { addWarnings() }
     }
 
-    /// The daemon's warnings (for example another Tailscale client being
-    /// connected), each on its own amber line under the header.
+    /// The daemon's warnings, each on its own amber line under the header.
     private func addWarnings() {
         for warning in model.warnings {
             let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -583,50 +706,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
-    /// Adding, renaming, signing out and removing connections and turning
-    /// tailmix on or off. tailmixd accepts these from root only, so each one
-    /// asks for an administrator password.
-    private func addConnectionManagement() {
-        menu.addItem(.separator())
-        menu.addItem(actionItem("Add Connection…", #selector(addConnection)))
+    private func picture(for row: ProfileRow) -> NSImage {
+        avatars.image(name: row.name, pictureURL: row.identity?.pictureURL ?? "", indicator: row.indicator)
+    }
 
-        if !model.profiles.isEmpty {
-            let manage = NSMenuItem(title: "Manage Connections", action: nil, keyEquivalent: "")
-            let manageMenu = NSMenu()
-            manageMenu.delegate = self
-            manageMenu.autoenablesItems = false
-            // tailmixd changes a connection only while it is turned on.
-            let canChange = !model.isPaused
-            if !canChange {
-                let hint = NSMenuItem(title: "Turn on tailmix to change connections", action: nil, keyEquivalent: "")
-                hint.isEnabled = false
-                manageMenu.addItem(hint)
-                manageMenu.addItem(.separator())
+    private func addConnections() {
+        for row in model.profiles {
+            let name = row.name
+            let isEnabled = row.isActionable && !busy
+            let accessory: ConnectionRowView.Accessory
+            switch row.accessory {
+            case .toggle:
+                accessory = .toggle(isOn: pendingToggle.flatMap { $0.name == name ? $0.isOn : nil } ?? row.isOn)
+            case .signIn:
+                accessory = .button(title: "Sign In", isPrimary: true)
+            case .openAgain:
+                accessory = .button(title: "Open Again", isPrimary: false)
             }
-            for row in model.profiles {
-                let connection = NSMenuItem(title: row.name, action: nil, keyEquivalent: "")
-                let connectionMenu = NSMenu()
-                connectionMenu.autoenablesItems = false
-                if row.isTailscale {
-                    connectionMenu.addItem(actionItem("Sign In Again…", #selector(signInConnection(_:)), row.name, enabled: row.isActionable && canChange))
-                    connectionMenu.addItem(actionItem("Sign Out…", #selector(signOutConnection(_:)), row.name, enabled: row.isActionable && canChange))
-                    connectionMenu.addItem(.separator())
-                }
-                let routes = actionItem("Use Routes of This Tailnet", #selector(toggleRoutes(_:)), row.name, enabled: canChange)
-                routes.state = row.usesRoutes ? .on : .off
-                connectionMenu.addItem(routes)
-                let dns = actionItem("Use DNS Names of This Tailnet", #selector(toggleDNS(_:)), row.name, enabled: canChange)
-                dns.state = row.usesDNS ? .on : .off
-                connectionMenu.addItem(dns)
-                connectionMenu.addItem(.separator())
-                connectionMenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name, enabled: canChange))
-                connectionMenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name, enabled: canChange))
-                connection.submenu = connectionMenu
-                manageMenu.addItem(connection)
-            }
-            manage.submenu = manageMenu
-            menu.addItem(manage)
+            let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            item.view = ConnectionRowView(
+                name: name, stateLine: row.stateLine, stateIsWarning: row.stateIsWarning, picture: picture(for: row),
+                accessory: accessory, isEnabled: isEnabled, toolTip: row.errorMessage,
+                onAccessory: { [weak self] in self?.rowAccessoryPressed(name) })
+            item.submenu = connectionMenu(row)
+            menu.addItem(item)
         }
+    }
+
+    /// A connection's own menu: who is signed in, what it reaches, and
+    /// everything that can be done with it.
+    private func connectionMenu(_ row: ProfileRow) -> NSMenu {
+        let submenu = NSMenu()
+        submenu.delegate = self
+        submenu.autoenablesItems = false
+        let head = NSMenuItem()
+        head.view = ConnectionInfoView(name: row.name, detail: row.identity?.summary ?? "", picture: picture(for: row))
+        submenu.addItem(head)
+        submenu.addItem(.separator())
+
+        // tailmixd changes a connection only while it is turned on.
+        let canChange = row.isActionable
+        if !canChange {
+            submenu.addItem(infoItem("Turn on tailmix to change this connection", ""))
+            submenu.addItem(.separator())
+        }
+        // The switch again, for the keyboard: Return on the row opens this menu.
+        submenu.addItem(actionItem(row.isOn ? "Turn Off" : "Turn On", #selector(toggleProfileItem(_:)), row.name, enabled: canChange))
+        var facts: [NSMenuItem] = []
+        if let thisMac = row.thisMac { facts.append(infoItem("This Mac", thisMac)) }
+        if let count = row.deviceCount { facts.append(infoItem("Devices", String(count))) }
+        if let location = row.location { facts.append(infoItem("Routes by location", location.summary)) }
+        if let message = row.errorMessage {
+            let error = infoItem("Problem", Self.truncated(message, limit: 70), valueColor: .systemOrange)
+            error.toolTip = message
+            facts.append(error)
+        }
+        if !facts.isEmpty {
+            submenu.addItem(.separator())
+            facts.forEach(submenu.addItem)
+        }
+        let locationActions = row.location.map { locationActionItems($0, for: row) } ?? []
+        locationActions.forEach(submenu.addItem)
+
+        submenu.addItem(.separator())
+        let routes = actionItem("Use This Tailnet’s Routes", #selector(toggleRoutes(_:)), row.name, enabled: canChange)
+        routes.state = row.usesRoutes ? .on : .off
+        let names = actionItem("Use This Tailnet’s Names", #selector(toggleDNS(_:)), row.name, enabled: canChange)
+        names.state = row.usesDNS ? .on : .off
+        if #available(macOS 14.4, *) {
+            routes.subtitle = "Reach the networks behind its devices"
+            names.subtitle = "Its device names resolve on this Mac"
+        }
+        submenu.addItem(routes)
+        submenu.addItem(names)
+
+        if row.isTailscale {
+            submenu.addItem(.separator())
+            submenu.addItem(actionItem("Sign In Again…", #selector(signInAgain(_:)), row.name, enabled: canChange && row.isOn))
+            submenu.addItem(actionItem("Sign Out…", #selector(signOutConnection(_:)), row.name, enabled: canChange && row.isOn))
+        }
+        submenu.addItem(.separator())
+        submenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name, enabled: canChange))
+        submenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name, enabled: canChange))
+        return submenu
+    }
+
+    /// A line of a connection's menu that says something: "This Mac" in the
+    /// menu's colour, its value in grey. Not clickable.
+    private func infoItem(_ title: String, _ value: String, valueColor: NSColor = .secondaryLabelColor) -> NSMenuItem {
+        let font = NSFont.menuFont(ofSize: 0)
+        let text = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        if !value.isEmpty {
+            text.append(NSAttributedString(string: "   " + value, attributes: [.font: font, .foregroundColor: valueColor]))
+        }
+        let item = NSMenuItem(title: value.isEmpty ? title : "\(title): \(value)", action: nil, keyEquivalent: "")
+        // This submenu has checkmarks, so its titles sit past the state column.
+        item.view = MenuTextView(text, leadingInset: MenuMetrics.leadingInsetWithStateColumn)
+        return item
     }
 
     private func actionItem(_ title: String, _ action: Selector, _ represented: Any? = nil, enabled: Bool = true) -> NSMenuItem {
@@ -635,58 +811,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         item.representedObject = represented
         item.isEnabled = enabled && !busy
         return item
-    }
-
-    /// A profile's second row: opens the login link, opens a submenu, or is
-    /// plain text.
-    private func profileStatusItem(_ status: ProfileStatus, for row: ProfileRow) -> NSMenuItem {
-        let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        // Flush with the profile name above, like a two-line row.
-        item.attributedTitle = statusTitle(status.segments)
-        if let url = status.opensURL {
-            // An action, so it looks like one: the menu's own font and colour
-            // and a symbol, not the small coloured text of a state.
-            item.attributedTitle = nil
-            item.title = status.segments.map(\.text).joined(separator: " · ")
-            item.image = symbolImage("arrow.up.forward.square", description: "Opens the browser")
-            item.action = #selector(openURL(_:))
-            item.target = self
-            item.representedObject = url
-        } else if status.hasSubmenu {
-            let submenu = NSMenu()
-            submenu.delegate = self
-            submenu.autoenablesItems = false
-            if let message = row.errorMessage {
-                let error = disabledItem(Self.truncated(message))
-                error.toolTip = message
-                submenu.addItem(error)
-            }
-            let actions = row.location.map { locationActionItems($0, for: row) } ?? []
-            if row.errorMessage != nil && !actions.isEmpty {
-                submenu.addItem(.separator())
-            }
-            actions.forEach(submenu.addItem)
-            item.submenu = submenu
-        } else {
-            item.view = MenuTextView(statusTitle(status.segments), leadingInset: ConnectionRowView.textInset)
-        }
-        // A native item (sign-in link, submenu) cannot be inset exactly;
-        // three levels come closest to the text column of the row above.
-        item.indentationLevel = 3
-        return item
-    }
-
-    private func statusTitle(_ segments: [StatusSegment]) -> NSAttributedString {
-        let font = NSFont.menuFont(ofSize: NSFont.smallSystemFontSize)
-        let result = NSMutableAttributedString()
-        for (index, segment) in segments.enumerated() {
-            let color: NSColor = segment.style == .warning ? .systemOrange : .secondaryLabelColor
-            if index > 0 {
-                result.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
-            }
-            result.append(NSAttributedString(string: segment.text, attributes: [.font: font, .foregroundColor: color]))
-        }
-        return result
     }
 
     /// Error messages can be long; the submenu shows the start and the
@@ -721,8 +845,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     private func addExitNodes() {
         guard let section = model.exitNode else { return }
-        menu.addItem(.separator())
-
         let row = NSMenuItem(title: "Exit Node", action: nil, keyEquivalent: "")
         exitNodeRow = (row, section.value, section.badge, section.isWarning ? .systemOrange : .secondaryLabelColor)
         let submenu = NSMenu()
@@ -861,24 +983,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return item
     }
 
-    // MARK: Actions
+    // MARK: Actions on connections
 
-    /// Return on a highlighted profile row.
+    private func rowAccessoryPressed(_ name: String) {
+        guard let row = model.profiles.first(where: { $0.name == name }) else { return }
+        switch row.accessory {
+        case .toggle: toggleProfile(named: name)
+        case .signIn, .openAgain: signIn(name)
+        }
+    }
+
     @objc private func toggleProfileItem(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }
         toggleProfile(named: name)
     }
 
-    /// Both the row's view and its menu item land here; the busy check makes
-    /// a second call for the same press a no-op.
     private func toggleProfile(named name: String) {
         guard !busy, let row = model.profiles.first(where: { $0.name == name }), row.isActionable else { return }
         let connect = !row.isOn
         pendingToggle = (name, connect)
         // Switching on a connection that is not signed in leads to the sign-in.
         if connect { expectSignIn(for: name, within: 120) } else if pendingSignIn?.name == name { pendingSignIn = nil }
-        perform(connect ? "connect \(name)" : "disconnect \(name)") { client in
+        perform(connect ? "turn on \(name)" : "turn off \(name)", checksInternet: connect) { client in
             try client.setProfileConnected(name, connect)
+        }
+    }
+
+    @objc private func signInAgain(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        signIn(name, renews: true)
+    }
+
+    @objc private func signOutConnection(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              confirm("Sign out of \(name)?", "The connection stays in the list. To use it again, sign in again.", confirmTitle: "Sign Out")
+        else { return }
+        if pendingSignIn?.name == name { pendingSignIn = nil }
+        perform("sign out of \(name)") { client in
+            try client.signOut(name)
+        }
+    }
+
+    @objc private func renameConnection(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        var values = [name]
+        while true {
+            guard let answer = promptFields(
+                title: "Rename \(name)", information: "The connection keeps its sign-in and settings.",
+                fields: [("New name", name, values[0])], confirmTitle: "Rename")
+            else { return }
+            values = answer
+            do {
+                let newName = try ConnectionAdmin.checkedName(values[0])
+                if newName == name { return }
+                perform("rename \(name)") { client in
+                    try client.renameProfile(name, to: newName)
+                }
+                return
+            } catch {
+                showError("Check the name", error)
+            }
+        }
+    }
+
+    @objc private func removeConnection(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              confirm("Remove \(name)?", "The connection is turned off and taken off the list. Its sign-in is kept on this Mac: adding a connection with the same name brings it back.", confirmTitle: "Remove")
+        else { return }
+        if pendingSignIn?.name == name { pendingSignIn = nil }
+        perform("remove \(name)") { client in
+            try client.removeProfile(name)
+        }
+    }
+
+    /// Switches the use of the tailnet's subnet routes for one connection.
+    @objc private func toggleRoutes(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              let row = model.profiles.first(where: { $0.name == name }) else { return }
+        let use = !row.usesRoutes
+        perform("change the routes of \(name)", checksInternet: use) { client in
+            try client.setUsesRoutes(name, use)
+        }
+    }
+
+    /// Switches the use of the tailnet's DNS names for one connection.
+    @objc private func toggleDNS(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              let row = model.profiles.first(where: { $0.name == name }) else { return }
+        let use = !row.usesDNS
+        perform("change the names of \(name)", checksInternet: use) { client in
+            try client.setUsesDNS(name, use)
         }
     }
 
@@ -931,56 +1125,426 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
-    @objc private func openURL(_ sender: NSMenuItem) {
-        if let url = sender.representedObject as? URL {
-            NSWorkspace.shared.open(url)
-        }
-    }
+    // MARK: On and off
 
-    @objc private func toggleOpenAtLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
+    /// The switch in the header: tailmix as a whole.
+    private func toggleRunning() {
+        guard !busy, let isOn = model.header.isOn else { return }
+        if isOn {
+            pendingSignIn = nil
+            perform("turn off tailmix") { client in
+                try client.setRunning(false)
             }
-        } catch {
-            showError("Could not change Open at Login", error)
+        } else {
+            turnOn()
         }
-        rebuildMenu()
     }
 
-    /// Runs a mutation off the main thread, then refreshes.
-    private func perform(_ description: String, _ action: @escaping (ControlClient) throws -> Void) {
+    /// Turns tailmix on. The daemon refuses beside another connected
+    /// Tailscale client; the menu then shows that with its own button, so
+    /// that refusal needs no alert. force is for a user who was told and
+    /// insists.
+    private func turnOn(force: Bool = false) {
+        guard !busy else { return }
+        perform("turn on tailmix", checksInternet: true, silentCodes: ["other_client_connected"]) { client in
+            try client.setRunning(true, force: force)
+        }
+    }
+
+    /// Runs a change off the main thread, then refreshes. With
+    /// checksInternet the internet is asked before and again after the
+    /// change, and tailmix turns itself off if it stopped answering.
+    private func perform(_ description: String, checksInternet: Bool = false, silentCodes: Set<String> = [],
+                         _ action: @escaping (ControlClient) throws -> Void) {
         guard !busy else { return }
         busy = true
         rebuildMenu()
         let client = actionClient
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try action(client) }
-            DispatchQueue.main.async {
-                self.busy = false
-                self.pendingToggle = nil
-                if case .failure(let error) = result {
-                    // No alert on top of an open menu: close it, and show
-                    // the alert once its tracking loop has returned.
-                    self.menu.cancelTracking()
-                    let permissionDenied = (error as? APIError)?.isPermissionDenied ?? false
-                    let message = "\(error)"
-                    RunLoop.main.perform(inModes: [.default]) {
-                        MainActor.assumeIsolated {
-                            if permissionDenied {
-                                self.offerOperator(after: description)
-                            } else {
-                                self.showError("Could not \(description)", TransportError(message))
-                            }
+        let run: (Bool?) -> Void = { reachableBefore in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try action(client) }
+                DispatchQueue.main.async {
+                    self.busy = false
+                    self.pendingToggle = nil
+                    switch result {
+                    case .success:
+                        if let reachableBefore {
+                            self.safetyTurnedOffAt = nil
+                            self.scheduleSafetyCheck(reachableBefore: reachableBefore, after: description)
+                        }
+                    case .failure(let error):
+                        if !silentCodes.contains((error as? APIError)?.code ?? "") {
+                            self.report(error, while: description)
                         }
                     }
+                    self.refreshNow()
+                    self.rebuildMenu()
                 }
+            }
+        }
+        if checksInternet && UserDefaults.standard.bool(forKey: Self.safetyCheckKey) {
+            Connectivity.probe { reachable in run(reachable) }
+        } else {
+            run(nil)
+        }
+    }
+
+    /// Says what went wrong in words the user can act on. Never on top of an
+    /// open menu: the menu is closed first.
+    private func report(_ error: Error, while description: String) {
+        menu.cancelTracking()
+        let words = self.words(for: error)
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated {
+                self.showError("Could not \(description)", TransportError(words))
+            }
+        }
+    }
+
+    private func words(for error: Error) -> String {
+        guard let api = error as? APIError else {
+            return error is TransportError ? "The background service does not answer." : "\(error)"
+        }
+        switch api.code {
+        case "permission_denied":
+            if case .update = serviceNeed {
+                return "The app is newer than its background service. Choose Update Service at the top of the tailmix menu, then try again."
+            }
+            return "\(NSUserName()) may not change tailmix yet. Choose Allow \(NSUserName())… at the top of the tailmix menu, then try again."
+        case "other_client_connected":
+            return "Tailscale is connected on this Mac, and tailmix does not start beside it. Disconnect Tailscale, then try again."
+        case "profile_exists":
+            return "A connection with this name exists already."
+        case "http_404", "unsupported":
+            if case .update = serviceNeed {
+                return "The app is newer than its background service. Choose Update Service at the top of the tailmix menu, then try again."
+            }
+            return api.description
+        default:
+            return api.description
+        }
+    }
+
+    // MARK: The safety net
+
+    private var safetyTurnedOffAt: Date? {
+        get { UserDefaults.standard.object(forKey: Self.safetyTurnedOffKey) as? Date }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue, forKey: Self.safetyTurnedOffKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.safetyTurnedOffKey)
+            }
+        }
+    }
+    /// Only the newest change is checked.
+    private var safetyGeneration = 0
+
+    /// Ten seconds after a change that can take the internet away, asks
+    /// whether it still answers. If it answered before and does not now,
+    /// twice in a row, tailmix is turned off; off survives a restart.
+    private func scheduleSafetyCheck(reachableBefore: Bool, after description: String) {
+        safetyGeneration += 1
+        let generation = safetyGeneration
+        guard reachableBefore else { return }
+        let changedAt = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + SafetyCheck.delay) {
+            guard generation == self.safetyGeneration, !self.model.isPaused else { return }
+            Connectivity.probe { first in
+                if SafetyCheck.verdict(reachableBefore: true, reachableAfter: first) != .turnOff { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    Connectivity.probe { second in
+                        guard generation == self.safetyGeneration,
+                              SafetyCheck.verdict(reachableBefore: true, reachableAfter: second) == .turnOff else { return }
+                        self.turnOffForSafety(changedAt: changedAt, description: description)
+                    }
+                }
+            }
+        }
+    }
+
+    private func turnOffForSafety(changedAt: Date, description: String) {
+        let client = actionClient
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try client.setRunning(false) }
+            DispatchQueue.main.async {
+                let time = DateFormatter()
+                time.dateFormat = "HH:mm:ss"
+                var report = "\(time.string(from: changedAt))  \(description.prefix(1).uppercased() + description.dropFirst()). Before it, the internet answered.\n"
+                report += "\(time.string(from: Date()))  Two requests, three seconds apart, got no answer (\(Connectivity.targets.joined(separator: ", "))).\n"
+                if case .failure(let error) = result {
+                    report += "Turning tailmix off failed: \(error)"
+                } else {
+                    report += "tailmix was turned off."
+                    self.safetyTurnedOffAt = Date()
+                }
+                UserDefaults.standard.set(report, forKey: Self.safetyReportKey)
+                self.pendingSignIn = nil
+                self.refreshNow()
+                self.rebuildMenu()
+                self.showSafetyAlert()
+            }
+        }
+    }
+
+    private func showSafetyAlert() {
+        menu.cancelTracking()
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "tailmix turned itself off"
+        alert.informativeText = "After it was turned on, this Mac could not reach the internet. tailmix is off again, and it stays off after a restart. Your normal connection is back.\n\nChecked ten seconds after turning on: the same request that worked before."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Show What Happened")
+        switch alert.runModal() {
+        case .alertSecondButtonReturn:
+            turnOn()
+        case .alertThirdButtonReturn:
+            let details = NSAlert()
+            details.messageText = "What happened"
+            details.informativeText = UserDefaults.standard.string(forKey: Self.safetyReportKey) ?? "Nothing was recorded."
+            details.runModal()
+        default:
+            break
+        }
+    }
+
+    // MARK: Another Tailscale client
+
+    /// Disconnects the Tailscale client on this Mac with its own command and
+    /// waits until the service no longer sees it.
+    private func disconnectOtherClient(thenTurnOn: Bool) {
+        guard !busy else { return }
+        let commands = OtherTailscaleClient.disconnectCommands { FileManager.default.isExecutableFile(atPath: $0) }
+        busy = true
+        rebuildMenu()
+        let client = readClient
+        DispatchQueue.global(qos: .userInitiated).async {
+            for command in commands {
+                Self.run(command.path, command.arguments, timeout: 8)
+            }
+            var gone = false
+            for _ in 0..<20 {
+                if let status = try? client.status(), status.otherClients.isEmpty {
+                    gone = true
+                    break
+                }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            DispatchQueue.main.async {
+                self.busy = false
+                self.refreshNow()
+                self.rebuildMenu()
+                if gone {
+                    if thenTurnOn { self.turnOn() }
+                    return
+                }
+                NSApp.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Tailscale is still connected"
+                alert.informativeText = commands.isEmpty
+                    ? "tailmix found no Tailscale command to disconnect it with. Disconnect it in the Tailscale app, then turn tailmix on."
+                    : "tailmix asked Tailscale to disconnect, but it is still connected. Disconnect it in the Tailscale app, then turn tailmix on."
+                alert.addButton(withTitle: "OK")
+                if thenTurnOn { alert.addButton(withTitle: "Turn On Anyway") }
+                if alert.runModal() == .alertSecondButtonReturn {
+                    self.turnOn(force: true)
+                }
+            }
+        }
+    }
+
+    /// Runs a command and waits for it, at most for the time given.
+    private nonisolated static func run(_ path: String, _ arguments: [String], timeout: TimeInterval) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return }
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        if process.isRunning { process.terminate() }
+    }
+
+    // MARK: Windows
+
+    private var addWindow: AddConnectionWindowController?
+    private var setUpWindow: SetUpWindowController?
+    private var settingsWindow: SettingsWindowController?
+
+    @objc private func showAddConnection() {
+        menu.cancelTracking()
+        if addWindow == nil {
+            addWindow = AddConnectionWindowController(handlers: .init(
+                existingNames: { [weak self] in self?.model.profiles.map(\.name) ?? [] },
+                add: { [weak self] connection, completion in self?.add(connection, completion: completion) },
+                openSignIn: { [weak self] name in self?.signIn(name) },
+                discard: { [weak self] name in self?.discard(name) }))
+        }
+        addWindow?.show()
+    }
+
+    /// The work behind "Continue in Browser": the server has to answer as a
+    /// login server before anything is created, a tailmix that is off is
+    /// turned on, the connection is added, and its sign-in page opens as
+    /// soon as the service has the link.
+    private func add(_ connection: NewConnection, completion: @escaping (String?) -> Void) {
+        LoginServerProbe.check(connection.loginServer) { failure in
+            if let failure {
+                completion(failure)
+                return
+            }
+            guard !self.busy else {
+                completion("tailmix is busy with another change. Try again in a moment.")
+                return
+            }
+            self.busy = true
+            self.rebuildMenu()
+            let client = self.actionClient
+            let wasPaused = self.model.isPaused
+            let checks = UserDefaults.standard.bool(forKey: Self.safetyCheckKey)
+            let work: (Bool?) -> Void = { reachableBefore in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let result = Result {
+                        if wasPaused { try client.setRunning(true) }
+                        try client.addProfile(connection)
+                    }
+                    DispatchQueue.main.async {
+                        self.busy = false
+                        switch result {
+                        case .success:
+                            self.expectSignIn(for: connection.name, within: 600)
+                            if let reachableBefore {
+                                self.safetyTurnedOffAt = nil
+                                self.scheduleSafetyCheck(reachableBefore: reachableBefore, after: "add \(connection.name)")
+                            }
+                            completion(nil)
+                        case .failure(let error):
+                            completion(self.words(for: error))
+                        }
+                        self.refreshNow()
+                        self.rebuildMenu()
+                    }
+                }
+            }
+            if checks { Connectivity.probe { work($0) } } else { work(nil) }
+        }
+    }
+
+    /// Takes away a connection that was added in the window and whose
+    /// sign-in was cancelled.
+    private func discard(_ name: String) {
+        if pendingSignIn?.name == name { pendingSignIn = nil }
+        let client = actionClient
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = try? client.removeProfile(name)
+            DispatchQueue.main.async {
                 self.refreshNow()
                 self.rebuildMenu()
             }
         }
+    }
+
+    private var setUpState: SetUpState {
+        SetUpState(
+            serviceReady: model.isDaemonReachable,
+            serviceNeedsRepair: !model.isDaemonReachable && FileManager.default.isExecutableFile(atPath: Self.tailmixCommandPath),
+            otherClientConnected: model.otherClientConnected,
+            hasConnection: !model.profiles.isEmpty)
+    }
+
+    private func showSetUp() {
+        if setUpWindow == nil {
+            setUpWindow = SetUpWindowController(handlers: .init(
+                installService: { [weak self] in self?.installService() },
+                disconnectOtherClient: { [weak self] in self?.disconnectOtherClient(thenTurnOn: false) },
+                addConnection: { [weak self] in self?.showAddConnection() },
+                closed: {}))
+        }
+        setUpWindow?.show(setUpState)
+    }
+
+    private var settingsState: SettingsState {
+        var state = SettingsState(
+            openAtLogin: SMAppService.mainApp.status == .enabled,
+            badgePerConnection: showsBadgePerConnection,
+            notifySignIn: UserDefaults.standard.bool(forKey: Self.notifySignInKey),
+            safetyCheck: UserDefaults.standard.bool(forKey: Self.safetyCheckKey))
+        let carriesService = ServiceInstaller.bundledVersion(resources: Bundle.main.resourceURL) != nil
+        switch serviceNeed {
+        case .install:
+            state.serviceText = "Not installed"
+            state.serviceButton = "Install…"
+        case .repair:
+            state.serviceText = "Installed, but it does not answer"
+            state.serviceButton = "Repair…"
+        case .update(let installed, let bundled):
+            state.serviceText = "Running \(installed); the app carries \(bundled)"
+            state.serviceButton = "Update…"
+        case .none:
+            if model.isDaemonReachable {
+                let version = installedServiceVersion.map { " (\($0))" } ?? ""
+                state.serviceText = carriesService ? "Running, same version as the app\(version)" : "Running\(version)"
+                state.serviceButton = carriesService ? "Repair…" : nil
+            } else {
+                state.serviceText = "Not running"
+            }
+        }
+        if !model.isDaemonReachable {
+            state.managerText = "Known once the service runs."
+        } else if model.needsOperator {
+            state.managerText = model.operatorName.map { "\($0), without a password. \(NSUserName()) may not yet." }
+                ?? "Nobody without a password yet."
+            state.managerButton = "Allow \(NSUserName())…"
+        } else {
+            state.managerText = "You, without a password. Installing and updating ask for it."
+        }
+        return state
+    }
+
+    @objc private func showSettings() {
+        menu.cancelTracking()
+        if settingsWindow == nil {
+            settingsWindow = SettingsWindowController(handlers: .init(
+                setOpenAtLogin: { [weak self] on in self?.setOpenAtLogin(on) },
+                setBadgePerConnection: { [weak self] on in
+                    UserDefaults.standard.set(on, forKey: Self.badgePerConnectionKey)
+                    if let self { self.updateIcon(self.model, force: true) }
+                },
+                setNotifySignIn: { on in UserDefaults.standard.set(on, forKey: Self.notifySignInKey) },
+                setSafetyCheck: { on in UserDefaults.standard.set(on, forKey: Self.safetyCheckKey) },
+                serviceAction: { [weak self] in self?.installService(evenIfFine: true) },
+                managerAction: { [weak self] in self?.authorizeOperator() }))
+        }
+        settingsWindow?.show(settingsState)
+    }
+
+    private func setOpenAtLogin(_ on: Bool) {
+        do {
+            if on {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            showError("Could not change Open at Login", error)
+        }
+        updateWindows()
+    }
+
+    /// Keeps the open windows in step with the service.
+    private func updateWindows() {
+        if let setUpWindow, setUpWindow.isVisible {
+            setUpWindow.update(setUpState)
+            // The first connection is on: the set-up is over.
+            if model.profiles.contains(where: { $0.indicator == .connected }) { setUpWindow.close() }
+        }
+        if let settingsWindow, settingsWindow.isVisible { settingsWindow.update(settingsState) }
     }
 
     // MARK: Notifications
@@ -1000,7 +1564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// snapshot from the daemon, so an unreachable daemon leaves the
     /// remembered episodes alone.
     private func notifySignIn(_ profiles: [Profile]) {
-        guard let center = notificationCenter else { return }
+        guard UserDefaults.standard.bool(forKey: Self.notifySignInKey), let center = notificationCenter else { return }
         let sent = sentNotifications
         let plan = SignInNotifications.plan(profiles: profiles, sent: sent, now: Date())
         if plan.sent != sent { sentNotifications = plan.sent }
@@ -1055,171 +1619,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
-    // MARK: Connections
-
-    @objc private func addConnection() {
-        var information = "Give the connection a name. For a tailnet with its own login server (for example Headscale), enter the server's address; leave it empty for Tailscale. The sign-in page then opens in your browser. The connection uses the routes and DNS names its tailnet offers."
-        if model.isPaused {
-            information += "\n\ntailmix is paused and is turned on first."
-        }
-        information += warningParagraph()
-        var values = ["", ""]
-        while true {
-            guard let answer = promptFields(
-                title: "Add Connection", information: information,
-                fields: [("Name", "work", values[0]), ("Login server", "https://… (empty for Tailscale)", values[1])],
-                confirmTitle: "Add")
-            else { return }
-            values = answer
-            do {
-                let connection = try NewConnection(name: values[0], loginServer: values[1])
-                // Adding turns a paused tailmix on. With a warning from the
-                // daemon (another client connected, for one) that is asked
-                // for by itself, as it is in "Turn On tailmix…".
-                let warnings = warningParagraph()
-                if model.isPaused, !warnings.isEmpty,
-                   !confirm("Turn on tailmix to add \(connection.name)?",
-                            "tailmix takes over routes and DNS for its connections." + warnings, confirmTitle: "Turn On and Add") {
-                    return
-                }
-                guard let cli = tailmixCommand() else { return }
-                expectSignIn(for: connection.name, within: 600)
-                runAsAdministrator(
-                    ConnectionAdmin.addCommand(cli: cli, connection, tailmixIsPaused: model.isPaused),
-                    failureTitle: "Could not add \(connection.name)")
-                return
-            } catch {
-                showError("Check the connection", error)
-            }
-        }
-    }
-
-    @objc private func signInConnection(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String else { return }
-        var values = [""]
-        while true {
-            guard let answer = promptFields(
-                title: "Sign In to \(name)",
-                information: "Starts a new sign-in; the sign-in page opens in your browser. Enter a login server only to change it; empty keeps the one this connection uses.",
-                fields: [("Login server", "https://… (empty keeps the current one)", values[0])],
-                confirmTitle: "Sign In")
-            else { return }
-            values = answer
-            do {
-                guard let cli = tailmixCommand() else { return }
-                let command = try ConnectionAdmin.loginCommand(cli: cli, name: name, loginServer: values[0])
-                expectSignIn(for: name, within: 600)
-                runAsAdministrator(command, failureTitle: "Could not start the sign-in for \(name)")
-                return
-            } catch {
-                showError("Check the login server", error)
-            }
-        }
-    }
-
-    @objc private func signOutConnection(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String,
-              confirm("Sign out of \(name)?", "The connection stays in the list. To use it again, sign in again.", confirmTitle: "Sign Out"),
-              let cli = tailmixCommand(), let command = try? ConnectionAdmin.logoutCommand(cli: cli, name: name)
-        else { return }
-        runAsAdministrator(command, failureTitle: "Could not sign out of \(name)")
-    }
-
-    @objc private func renameConnection(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String else { return }
-        var values = [name]
-        while true {
-            guard let answer = promptFields(
-                title: "Rename \(name)", information: "The connection keeps its sign-in and settings.",
-                fields: [("New name", name, values[0])], confirmTitle: "Rename")
-            else { return }
-            values = answer
-            do {
-                guard let cli = tailmixCommand() else { return }
-                let command = try ConnectionAdmin.renameCommand(cli: cli, from: name, to: values[0])
-                runAsAdministrator(command, failureTitle: "Could not rename \(name)")
-                return
-            } catch {
-                showError("Check the name", error)
-            }
-        }
-    }
-
-    @objc private func removeConnection(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String,
-              confirm("Remove \(name)?", "The connection is disconnected and taken off the list. Its sign-in is kept on this Mac: adding a connection with the same name brings it back.", confirmTitle: "Remove"),
-              let cli = tailmixCommand(), let command = try? ConnectionAdmin.removeCommand(cli: cli, name: name)
-        else { return }
-        runAsAdministrator(command, failureTitle: "Could not remove \(name)")
-    }
-
-    /// Switches the use of the tailnet's subnet routes for one connection.
-    @objc private func toggleRoutes(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String,
-              let row = model.profiles.first(where: { $0.name == name }),
-              let cli = tailmixCommand(),
-              let command = try? ConnectionAdmin.routesCommand(cli: cli, name: name, use: !row.usesRoutes)
-        else { return }
-        runAsAdministrator(command, failureTitle: "Could not change the routes of \(name)")
-    }
-
-    /// Switches the use of the tailnet's DNS names for one connection.
-    @objc private func toggleDNS(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String,
-              let row = model.profiles.first(where: { $0.name == name }),
-              let cli = tailmixCommand(),
-              let command = try? ConnectionAdmin.dnsCommand(cli: cli, name: name, use: !row.usesDNS)
-        else { return }
-        runAsAdministrator(command, failureTitle: "Could not change the DNS names of \(name)")
-    }
-
-    /// The switch in the header: tailmix as a whole on or off. The operator
-    /// may do that without a password; anyone else, and with a service older
-    /// than this app, the same goes through the administrator prompt.
-    @objc private func toggleRunning() {
-        guard !busy, let isOn = model.header.isOn else { return }
-        let turnOn = !isOn
-        if turnOn {
-            let warnings = warningParagraph()
-            if !warnings.isEmpty {
-                menu.cancelTracking()
-                guard confirm("Turn on tailmix?", "tailmix takes over routes and DNS for its connections." + warnings,
-                              confirmTitle: "Turn On") else { return }
-            }
-        }
-        busy = true
-        rebuildMenu()
-        let client = actionClient
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try client.setRunning(turnOn) }
-            DispatchQueue.main.async {
-                self.busy = false
-                if case .failure(let error) = result {
-                    self.menu.cancelTracking()
-                    let permissionDenied = (error as? APIError)?.isPermissionDenied ?? false
-                    let message = "\(error)"
-                    RunLoop.main.perform(inModes: [.default]) {
-                        MainActor.assumeIsolated {
-                            let title = turnOn ? "Could not turn on tailmix" : "Could not pause tailmix"
-                            if permissionDenied, let cli = self.tailmixCommand() {
-                                self.runAsAdministrator(ConnectionAdmin.runningCommand(cli: cli, on: turnOn), failureTitle: title)
-                            } else if !permissionDenied {
-                                self.showError(title, TransportError(message))
-                            }
-                        }
-                    }
-                }
-                self.refreshNow()
-                self.rebuildMenu()
-            }
-        }
-    }
-
-    /// The daemon's warnings as a paragraph for a dialog; empty when there are none.
-    private func warningParagraph() -> String {
-        model.warnings.isEmpty ? "" : "\n\n" + model.warnings.map { "Warning: \($0)" }.joined(separator: "\n")
-    }
-
     // MARK: Service
 
     /// What "tailmix version" of the installed command says; nil without one.
@@ -1248,38 +1647,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return ServiceInstaller.parseVersion(String(decoding: data, as: UTF8.self))
     }
 
-    /// Install, Repair or Update, whichever the service on this Mac needs.
-    private func addServiceItem() {
-        let title: String
-        switch serviceNeed {
-        case .none: return
-        case .install: title = "Install tailmix Service…"
-        case .repair: title = "Repair tailmix Service…"
-        case .update(_, let bundled): title = "Update tailmix Service to \(bundled)…"
-        }
-        menu.addItem(.separator())
-        menu.addItem(actionItem(title, #selector(installService)))
-    }
-
-    @objc private func installService() {
+    /// Installs, repairs or updates the service the app carries, whichever
+    /// this Mac needs. The notice or window that leads here has said what
+    /// happens; the only question left is the Mac's own password prompt.
+    private func installService(evenIfFine: Bool = false) {
         guard let script = ServiceInstaller.installScript(resources: Bundle.main.resourceURL) else { return }
-        let question: (title: String, text: String, button: String)
-        switch serviceNeed {
-        case .none: return
-        case .install:
-            question = ("Install the tailmix service?",
-                        "tailmix keeps its connections in a background service. Installing it asks for an administrator password once. It starts paused: nothing changes on this Mac until you add a connection.",
-                        "Install")
-        case .repair:
-            question = ("Repair the tailmix service?",
-                        "The service is installed but does not answer. It is installed again and started; connections and settings are kept.",
-                        "Repair")
-        case .update(let installed, let bundled):
-            question = ("Update the tailmix service?",
-                        "The service runs \(installed), this app carries \(bundled). Connections are interrupted for a few seconds and come back by themselves.",
-                        "Update")
-        }
-        guard confirm(question.title, question.text, confirmTitle: question.button) else { return }
+        if serviceNeed == .none && !evenIfFine { return }
+        menu.cancelTracking()
         runAsAdministrator(ServiceInstaller.installCommand(script: script, uid: getuid()),
                            failureTitle: "Could not install the tailmix service")
         installedServiceVersion = readInstalledServiceVersion()
@@ -1380,18 +1754,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     // MARK: Operator
-
-    private func offerOperator(after description: String) {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "Could not \(description)"
-        alert.informativeText = "tailmix only accepts changes from root or its operator. Make \(NSUserName()) the operator to connect profiles and choose exit nodes from this menu. You will be asked for an administrator password once."
-        alert.addButton(withTitle: "Allow \(NSUserName())")
-        alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn {
-            authorizeOperator()
-        }
-    }
 
     @objc private func authorizeOperator() {
         guard let cli = tailmixCommand() else { return }

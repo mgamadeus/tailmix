@@ -8,6 +8,11 @@ MainActor.assumeIsolated {
         // A development aid: draw the menu's views into a picture and quit.
         exit(MenuPreview.render(to: path) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["TAILMIX_MENU_DESCRIBE"] != nil {
+        // A development aid: say what the menu would hold right now and quit.
+        print(AppDelegate().describeMenu())
+        exit(0)
+    }
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

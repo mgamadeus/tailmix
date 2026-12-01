@@ -709,11 +709,28 @@ credentials rather than relying on filesystem mode alone. On platforms without
 Unix peer credentials, the socket remains owner-only.
 
 Root can name one non-root operator UID (`tailmix operator set`). The operator
-may also connect and disconnect profiles (`enable`, `disable`), select or
-clear the exit node, mark the current network as home, forget the current
-network, and set or clear a location override, which is what the macOS menu bar
-app needs. Every other mutation, including changing the operator, still
-requires root.
+manages their own connections, which is what the macOS menu bar app needs:
+`POST /v1/up` and `/v1/down`; `POST /v1/profiles` (without `stateDir`),
+`PATCH` and `DELETE /v1/profiles/by-name/{name}` and its actions `enable`,
+`disable`, `restart`, `login` and `logout`; `PATCH /v1/routes` and
+`PATCH /v1/dns/routes`; selecting or clearing the exit node; marking the
+current network as home, forgetting it, and setting or clearing a location
+override. Every other mutation, including changing the operator, updates,
+WireGuard profiles, search domains and the `PUT` forms that replace all
+routes, still requires root.
+
+`POST /v1/profiles` also takes `loginServer` (the coordination server's URL,
+handed to the profile's node once, at its first start, so it cannot be
+combined with `disabled`) and `acceptAllRoutes` / `acceptAllDnsRoutes`. The
+actions `login` and `logout` start a new interactive sign-in (the link then
+appears as `authUrl`) and sign the profile out.
+
+Status carries `otherClients`, the interfaces on which another Tailscale
+client is connected. `POST /v1/up` answers `other_client_connected` while
+that list is not empty, unless called as `/v1/up?force=1`. A running daemon
+checks every three seconds and turns itself off when another client
+connects; status then carries `offReason: "other_client"` until it is turned
+on again.
 
 ### Endpoints
 

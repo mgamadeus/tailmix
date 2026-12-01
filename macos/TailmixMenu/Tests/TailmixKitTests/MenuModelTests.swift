@@ -58,8 +58,11 @@ import Testing
     @Test func testPausedDaemonDisablesActions() {
         let paused = Profile(id: "p1", name: "home", enabled: true, runtimeState: "down")
         let model = MenuModel.build(snapshot: snapshot(state: "down", profiles: [paused]), error: nil, currentUID: "501", remembered: nil)
-        #expect(model.header.status == "Paused")
+        #expect(model.header.status == "Off")
         #expect(model.icon == .paused)
+        #expect(model.glyph == .off)
+        #expect(model.profiles[0].stateLine == "Off")
+        #expect(model.profiles[0].accessory == .toggle)
         #expect(texts(model.profiles[0]) == ["Paused"])
         #expect(!model.profiles[0].isActionable)
     }
@@ -70,7 +73,7 @@ import Testing
         }
         #expect(status([home]) == "Connected")
         #expect(status([work]) == "Not connected")
-        #expect(status([]) == "No connections")
+        #expect(status([]) == "No connections yet")
     }
 
     @Test func testOperatorPrompt() {

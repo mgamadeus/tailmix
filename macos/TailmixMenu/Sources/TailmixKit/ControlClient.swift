@@ -52,9 +52,63 @@ public struct ControlClient: Sendable {
 
     /// Turns tailmix as a whole on or off. Root and the operator may; a
     /// daemon older than this app refuses the operator.
+    /// With force, tailmix is turned on although another Tailscale client is
+    /// connected, which the daemon refuses otherwise (other_client_connected).
     @discardableResult
-    public func setRunning(_ on: Bool) throws -> DaemonState {
-        try request("POST", on ? "/v1/up" : "/v1/down")
+    public func setRunning(_ on: Bool, force: Bool = false) throws -> DaemonState {
+        try request("POST", on ? (force ? "/v1/up?force=1" : "/v1/up") : "/v1/down")
+    }
+
+    // MARK: Managing connections (root and the operator)
+
+    /// Adds a connection, switched on. It uses the subnet routes and the DNS
+    /// names its tailnet offers, as the Tailscale app on a Mac does. The
+    /// daemon then offers the sign-in link in the profile's status.
+    @discardableResult
+    public func addProfile(_ connection: NewConnection) throws -> Profile {
+        var fields: [String: Any] = ["name": connection.name, "acceptAllRoutes": true, "acceptAllDnsRoutes": true]
+        if let server = connection.loginServer { fields["loginServer"] = server }
+        return try request("POST", "/v1/profiles", body: try JSONSerialization.data(withJSONObject: fields))
+    }
+
+    @discardableResult
+    public func renameProfile(_ name: String, to newName: String) throws -> Profile {
+        let body = try JSONSerialization.data(withJSONObject: ["name": newName])
+        return try request("PATCH", Self.profilePath(name), body: body)
+    }
+
+    /// Takes the connection off the list; its sign-in stays on this Mac.
+    @discardableResult
+    public func removeProfile(_ name: String) throws -> Profile {
+        try request("DELETE", Self.profilePath(name))
+    }
+
+    /// Asks for a new sign-in link; it appears in the profile's status.
+    @discardableResult
+    public func startSignIn(_ name: String) throws -> Profile {
+        try request("POST", Self.profilePath(name) + "/login")
+    }
+
+    @discardableResult
+    public func signOut(_ name: String) throws -> Profile {
+        try request("POST", Self.profilePath(name) + "/logout")
+    }
+
+    /// Whether the connection uses the subnet routes its tailnet offers.
+    public func setUsesRoutes(_ name: String, _ use: Bool) throws {
+        let body = try JSONSerialization.data(withJSONObject: ["acceptAll": [name: use]])
+        let _: Ignored = try request("PATCH", "/v1/routes", body: body)
+    }
+
+    /// Whether the connection uses the DNS names its tailnet offers.
+    public func setUsesDNS(_ name: String, _ use: Bool) throws {
+        let body = try JSONSerialization.data(withJSONObject: ["acceptAll": [name: use]])
+        let _: Ignored = try request("PATCH", "/v1/dns/routes", body: body)
+    }
+
+    /// A response whose content the caller does not need.
+    private struct Ignored: Decodable {
+        init(from decoder: Decoder) throws {}
     }
 
     @discardableResult

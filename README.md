@@ -172,9 +172,16 @@ operator:
 sudo tailmix operator set    # the user who ran sudo
 ```
 
-The operator may only turn tailmix on and off, connect and disconnect
-profiles, select or clear the exit node, and mark, forget, or override home networks for profiles that use
-location. Every other change still requires root.
+The operator manages their own connections: turning tailmix on and off;
+adding, renaming, removing, connecting and disconnecting profiles; starting a
+sign-in and signing out; choosing whether a profile's routes and DNS names
+are used; selecting or clearing the exit node; and marking, forgetting or
+overriding home networks for profiles that use location. Naming the operator,
+updates, WireGuard profiles, search domains and replacing all routes at once
+still require root.
+
+tailmix does not turn on beside another connected Tailscale client and turns
+itself off when one connects; `tailmix status` names it.
 
 ## Updates
 

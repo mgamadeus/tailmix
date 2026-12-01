@@ -48,6 +48,29 @@ public enum IconState: Equatable {
     case badges([ProfileBadge])
 }
 
+/// The single menu bar icon: four states that differ in shape, not only in
+/// colour.
+public enum MenuBarGlyph: Equatable {
+    /// The service cannot be reached.
+    case unavailable
+    /// tailmix is off, or no connection is on: drawn thin and pale.
+    case off
+    /// This many connections are on: drawn solid, with the number from two.
+    case connected(Int)
+    /// A connection needs a sign-in or has a problem: drawn with a dot.
+    case attention(connected: Int)
+}
+
+/// What sits at the right end of a connection's row.
+public enum RowAccessory: Equatable {
+    /// The connection's own switch.
+    case toggle
+    /// A "Sign In" button: the connection is on and waits for a sign-in.
+    case signIn
+    /// "Open Again": the sign-in page was opened and is not finished yet.
+    case openAgain
+}
+
 /// The menu's two-line header.
 public struct MenuHeader: Equatable {
     /// Always "tailmix".
@@ -138,6 +161,16 @@ public struct ProfileRow: Equatable {
     /// Account and login server, as known now or remembered; nil before the first sign-in.
     public var identity: ConnectionIdentity?
     public var indicator: ConnectionIndicator = .off
+    /// The row's second line. It starts with the state in words:
+    /// "Connected · vpn.example.com", "Off · Tailscale", "Sign-in needed".
+    public var stateLine: String = ""
+    public var stateIsWarning: Bool = false
+    public var accessory: RowAccessory = .toggle
+    /// This Mac in the connection's tailnet, such as "ada-macbook · 100.64.0.9";
+    /// nil while the connection is not running.
+    public var thisMac: String?
+    /// The devices the connection sees; nil while it is not running.
+    public var deviceCount: Int?
 }
 
 /// What a connection's picture says about its state.
@@ -216,13 +249,19 @@ public struct MenuModel: Equatable {
     public var isPaused: Bool = false
     /// The daemon's warnings, shown at the top of the menu.
     public var warnings: [String] = []
+    /// Another Tailscale client is connected on this Mac.
+    public var otherClientConnected: Bool = false
+    /// Why tailmix turned itself off ("other_client"); empty otherwise.
+    public var offReason: String = ""
+    public var glyph: MenuBarGlyph = .unavailable
 
     /// How long before a connected profile's key expires that it counts as
     /// expiring soon.
     public static let expiryWarning: TimeInterval = 3 * 24 * 3600
 
+    /// signingIn names the connection whose sign-in page the app has opened.
     public static func build(snapshot: Snapshot?, error: Error?, currentUID: String, remembered: ExitNodeRef?,
-                             identities: [String: ConnectionIdentity] = [:],
+                             identities: [String: ConnectionIdentity] = [:], signingIn: String? = nil,
                              now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> MenuModel {
         guard let snapshot else {
             return MenuModel(
@@ -231,15 +270,16 @@ public struct MenuModel: Equatable {
         }
         let paused = snapshot.status.state == "down"
         let profiles = snapshot.status.profiles.map {
-            profileRow($0, paused: paused, identity: identities[$0.id], now: now, locale: locale, timeZone: timeZone)
+            profileRow($0, paused: paused, identity: identities[$0.id], signingIn: $0.name == signingIn,
+                       now: now, locale: locale, timeZone: timeZone)
         }
         let connected = snapshot.status.profiles.filter { $0.runtimeState == "running" }.count
 
         let status: String
-        if paused {
-            status = "Paused"
-        } else if snapshot.status.profiles.isEmpty {
-            status = "No connections"
+        if snapshot.status.profiles.isEmpty {
+            status = "No connections yet"
+        } else if paused {
+            status = "Off"
         } else {
             let total = snapshot.status.profiles.count
             status = total == 1
@@ -275,7 +315,19 @@ public struct MenuModel: Equatable {
             header: MenuHeader(title: "tailmix", status: status, isOn: !paused), icon: icon, isDaemonReachable: true, profiles: profiles,
             exitNode: exitNodeSection(snapshot, remembered: remembered, paused: paused),
             needsOperator: needsOperator, operatorName: operatorName,
-            isPaused: paused, warnings: snapshot.status.warnings)
+            isPaused: paused, warnings: snapshot.status.warnings,
+            otherClientConnected: !snapshot.status.otherClients.isEmpty, offReason: snapshot.status.offReason,
+            glyph: glyph(snapshot.status.profiles, paused: paused))
+    }
+
+    static func glyph(_ profiles: [Profile], paused: Bool) -> MenuBarGlyph {
+        guard !paused else { return .off }
+        let connected = profiles.filter { $0.runtimeState == "running" }.count
+        let needsAttention = profiles.contains {
+            $0.enabled && ($0.runtimeState == "needs-login" || $0.runtimeState == "error" || !$0.lastError.isEmpty)
+        }
+        if needsAttention { return .attention(connected: connected) }
+        return connected == 0 ? .off : .connected(connected)
     }
 
     /// Whether a connected profile's node key expires after now and within
@@ -318,12 +370,23 @@ public struct MenuModel: Equatable {
         error is TransportError || error == nil ? "Not running" : "Unavailable"
     }
 
-    static func profileRow(_ profile: Profile, paused: Bool, identity: ConnectionIdentity? = nil,
+    static func profileRow(_ profile: Profile, paused: Bool, identity: ConnectionIdentity? = nil, signingIn: Bool = false,
                            now: Date, locale: Locale, timeZone: TimeZone) -> ProfileRow {
         let needsLogin = profile.runtimeState == "needs-login"
         let loginURL = needsLogin && !profile.authURL.isEmpty ? URL(string: profile.authURL) : nil
         let location = locationRow(profile)
-        return ProfileRow(
+        let known = ConnectionIdentity(profile) ?? identity
+        let state = stateLine(profile, paused: paused, server: known?.server ?? "", signingIn: signingIn,
+                              now: now, locale: locale, timeZone: timeZone)
+        let isRunning = profile.runtimeState == "running"
+        var thisMac: String?
+        if isRunning {
+            let name = shortName(profile.selfDNSName, fallback: "")
+            let address = profile.selfIPs.first { !$0.contains(":") } ?? profile.selfIPs.first ?? ""
+            let parts = [name, address].filter { !$0.isEmpty }
+            thisMac = parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+        var row = ProfileRow(
             name: profile.name, isOn: profile.enabled, isActionable: !paused,
             loginURL: loginURL, waitingForLogin: needsLogin && loginURL == nil,
             errorMessage: profile.lastError.isEmpty ? nil : profile.lastError,
@@ -331,7 +394,39 @@ public struct MenuModel: Equatable {
             status: profileStatus(profile, loginURL: loginURL, location: location, now: now, locale: locale, timeZone: timeZone),
             isTailscale: profile.kind.isEmpty || profile.kind == "tailscale",
             usesRoutes: profile.acceptAllRoutes, usesDNS: profile.acceptAllDNSRoutes,
-            id: profile.id, identity: ConnectionIdentity(profile) ?? identity, indicator: indicator(profile))
+            id: profile.id, identity: known, indicator: indicator(profile))
+        row.stateLine = state.text
+        row.stateIsWarning = state.isWarning
+        if needsLogin && profile.enabled && !paused && profile.lastError.isEmpty {
+            row.accessory = signingIn ? .openAgain : .signIn
+        }
+        row.thisMac = thisMac
+        row.deviceCount = isRunning ? profile.peerCount : nil
+        return row
+    }
+
+    /// The second line of a connection's row: the state in words, then the
+    /// login server where that helps to tell connections apart.
+    static func stateLine(_ profile: Profile, paused: Bool, server: String, signingIn: Bool,
+                          now: Date, locale: Locale, timeZone: TimeZone) -> (text: String, isWarning: Bool) {
+        func with(_ state: String) -> String { server.isEmpty ? state : "\(state) · \(server)" }
+        if paused || !profile.enabled { return (with("Off"), false) }
+        if !profile.lastError.isEmpty { return ("Problem — see details", true) }
+        switch profile.runtimeState {
+        case "running":
+            if isExpiringSoon(profile, now: now), let expiry = profile.keyExpiry {
+                return ("Connected · sign-in expires \(expiryWeekday(expiry, locale: locale, timeZone: timeZone))", true)
+            }
+            return (with("Connected"), false)
+        case "starting":
+            return ("Connecting…", false)
+        case "needs-login":
+            return signingIn ? ("Waiting for sign-in in your browser…", false) : ("Sign-in needed", true)
+        case "error":
+            return ("Problem — see details", true)
+        default:
+            return (with("Off"), false)
+        }
     }
 
     static func indicator(_ profile: Profile) -> ConnectionIndicator {

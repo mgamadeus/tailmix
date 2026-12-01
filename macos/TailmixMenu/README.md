@@ -1,40 +1,67 @@
 # tailmix menu bar app
 
-A macOS menu bar app for tailmix. From the menu bar you can:
+A macOS menu bar app for tailmix. Installing, adding a tailnet, signing in
+and managing connections all happen in the app; none of it needs a terminal.
 
-- turn each profile on and off with its switch;
-- see the status of each profile that is on, or has an error (peers,
-  location, key expiry, or the error) on a second row, whose submenu has the
-  error and routing actions;
-- pick an exit node from the **Exit Node** submenu, grouped by profile and, for
-  nodes that report a location such as Mullvad, by country and city;
-- turn the exit node off with **None** and back on with **Last used**;
-- open a profile's login page when it needs a login;
-- add a connection with **Add Connection…** (a name and, for a tailnet with its
-  own coordination server such as Headscale, the login server's address);
-- sign in again, sign out, rename or remove a connection under
-  **Manage Connections**;
-- turn tailmix as a whole on or off with the switch in the header, and each
-  connection with its own switch;
-- see who a connection is signed in as and at which login server, with the
-  account's picture when the login server reports one (the picture the
-  Tailscale app shows; otherwise the connection's initial);
-- switch a connection's use of its tailnet's routes and DNS names under
-  **Manage Connections**;
-- read the daemon's warnings (for example another Tailscale client being
-  connected) under the header.
+## What it is built around
 
-A small amber dot on a profile's badge means its key expires within 3 days;
-a larger amber dot with "!" means the profile needs you to sign in. Its second
-row is then the entry **Sign In in Browser…**, or **Preparing sign-in…** until
-tailmixd has a link. After you add a connection, start a new sign-in or switch
-a connection on, the app opens the sign-in page in the browser by itself as
-soon as the link is there. The app also posts
-one notification when a key is about to expire and one when it has expired;
-clicking the second opens the sign-in page, or the menu while tailmix is
-still waiting for the link. macOS asks once whether to allow these
-notifications. If you don't, the badges and
-menu still show the same information.
+1. **One switch per thing.** The switch in the header turns tailmix as a whole
+   on or off, the switch in a row one connection. A click on a row opens the
+   connection's own menu and never switches it.
+2. **The state in words.** A row's second line starts with the state:
+   `Connected · vpn.example.com`, `Off · Tailscale`, `Sign-in needed`.
+3. **What is in the way sits at the top**, in one sentence, with the one
+   button that fixes it: the service needs installing, repairing or updating,
+   another Tailscale client is connected, tailmix turned itself off.
+4. **The Mac keeps its internet connection.** tailmix does not turn on beside
+   another connected Tailscale client and turns itself off when one connects.
+   Ten seconds after tailmix or a connection is turned on, the app asks
+   whether the internet still answers; if it answered before and does not
+   now, tailmix is turned off again, and off survives a restart.
+5. **A password once.** Installing and updating the service ask for the Mac's
+   password. Everything else is done by the user who set tailmix up (the
+   *operator*), without one.
+
+## The menu
+
+- The header: `tailmix`, how many connections are on, and the switch for all
+  of them.
+- One row per connection: the account's picture (the one the Tailscale app
+  shows; otherwise the connection's initial), its name, its state, and its
+  switch. A connection that waits for a sign-in shows a **Sign In** button in
+  place of the switch; once the browser is open the row reads `Waiting for
+  sign-in in your browser…` with **Open Again**.
+- A connection's own menu (point at the row, or press Return on it): who is
+  signed in where, this Mac's name and address in that tailnet, the number of
+  devices, **Use This Tailnet’s Routes**, **Use This Tailnet’s Names**,
+  **Sign In Again…**, **Sign Out…**, **Rename…**, **Remove…**, and the
+  location actions of a profile that uses location. **Turn On / Turn Off**
+  is there again for the keyboard.
+- **Add Connection…** opens one window: *Tailscale* or *My own server* (the
+  address of a Headscale or other login server), and a name that is filled in
+  from the server. The server has to answer as a login server before anything
+  is created. Then the sign-in page opens in the browser; the window waits
+  and closes by itself when the connection is on. Cancelling takes the
+  unfinished connection away again.
+- **Exit Node**, grouped by profile and, for nodes that report a location, by
+  country and city; **None** turns it off, **Last used** back on.
+- **Settings…** is a window: open at login, one badge per connection in the
+  menu bar instead of the single icon, sign-in notifications, the safety
+  check, the state of the service, and who manages connections.
+
+With no connection yet the menu shows what a connection is and one button.
+At the very first start a window leads through three steps: install the
+service, disconnect another Tailscale client if one is connected, add the
+first connection.
+
+The menu bar icon has four states that differ in shape: thin and pale while
+nothing is connected, solid when a connection is on, with the number from two
+connections, and with an amber dot when a connection needs a sign-in or has a
+problem.
+
+The app posts one notification when a key is about to expire and one when it
+has expired; clicking the second opens the sign-in page. macOS asks once
+whether to allow these notifications.
 
 It talks to `tailmixd` over its control socket (`/var/run/tailmix/tailmixd.sock`)
 and reads the state every few seconds and each time the menu opens.
@@ -58,44 +85,50 @@ needs Xcode. The app is signed ad hoc, so Gatekeeper accepts it only on the
 Mac that built it. To run it on another Mac, sign it with your own identity:
 `CODESIGN_IDENTITY="Developer ID Application: …"`.
 
-Choose **Settings › Open at Login** in the menu to start it automatically.
+Tick **Open tailmix at login** in **Settings…** to start it automatically.
 
 ## The service
 
 Built with `scripts/local-build.sh`, the app carries the tailmix service
 (`tailmixd`, the `tailmix` command and the installer) in
-`Contents/Resources/service`. On a Mac without the service it offers to
-install it at its first start; later the menu shows **Repair tailmix
-Service…** when the service does not answer and **Update tailmix Service
-to …** when it runs another version than the app carries. Each asks for an
-administrator password. A first install starts paused and makes the user the
-operator; an update keeps connections, settings and operator.
+`Contents/Resources/service`. On a Mac without the service the first-start
+window installs it; later a notice at the top of the menu offers **Repair
+Service** when the service does not answer and **Update Service** when it
+runs another version than the app carries. Each asks for the Mac's password.
+A first install starts turned off and makes the user the operator; an update
+keeps connections, settings and operator.
 
 ## Permissions
 
 Anyone can read tailmix's state. Changes need root, except for those made by
-one *operator* user. The operator may turn tailmix on and off, connect and
-disconnect profiles and select or clear the exit node; everything else needs
-root.
+one *operator* user, who manages their own connections: turning tailmix on
+and off; adding, renaming, removing, connecting and disconnecting a profile;
+starting a sign-in and signing out; choosing whether a profile's routes and
+DNS names are used; selecting the exit node; the location actions. Root-only
+stay: who the operator is, updates of tailmix itself, WireGuard profiles,
+search domains, replacing all routes at once and where a profile's state
+lives on disk.
 
-Adding, renaming, signing out and removing a connection and changing its
-routes and DNS names are not operator actions: the app runs the `tailmix`
-command for them and macOS asks for an administrator password each time. The
-same happens for the header's switch when the user is not the operator or the
-service is older than the app. Adding a connection
-while tailmix is paused turns it on first, because tailmixd adds profiles only
-while it is up. Removing keeps the profile's state on disk, as
-`tailmix profiles remove` without `--purge` does.
+A user who is not the operator sees a notice with **Allow <you>…**, which
+runs `tailmix operator set <your uid>` behind the Mac's password prompt.
+Adding a connection while tailmix is off turns it on first, because tailmixd
+adds profiles only while it is on. Removing keeps the profile's state on
+disk, as `tailmix profiles remove` without `--purge` does.
 
-The first time you use the app, choose **Allow <you> to Control tailmix…** and
-enter an administrator password. This runs `tailmix operator set <your uid>`.
-You can also do it in a terminal:
+## Another Tailscale client
 
-```sh
-sudo tailmix operator set       # the user who ran sudo
-tailmix operator show
-sudo tailmix operator clear
-```
+Two Tailscale clients that are connected at the same time fight over routes
+and DNS. tailmixd reports the interfaces of another connected client in its
+status (`otherClients`), refuses to turn on beside one
+(`other_client_connected`) and turns itself off when one connects
+(`offReason: other_client`). The app then shows **Tailscale is connected**
+with **Disconnect Tailscale and Turn On**, which runs `tailscale down` of the
+Tailscale installation it finds and waits until the client is gone. Only when
+that fails does it offer **Turn On Anyway** (`POST /v1/up?force=1`).
+
+A Tailscale app whose VPN service macOS shows as connected while the app
+itself is stopped (VPN On Demand does that) holds no addresses and is not in
+the way; tailmixd goes by addresses, not by the VPN service's state.
 
 ## Develop
 
@@ -109,3 +142,11 @@ The package has two targets:
 
 To use another daemon socket directory, run
 `defaults write io.github.maisem.tailmix.menu SocketDirectory /path/to/dir`.
+
+Two aids for working on the app without clicking through it:
+
+- `TAILMIX_MENU_PREVIEW=/tmp/preview <app>/Contents/MacOS/TailmixMenu` draws
+  the menu's states, the three windows and the menu bar icon with sample
+  connections into `/tmp/preview-menu.png`, `-windows.png` and `-icon.png`.
+- `TAILMIX_MENU_DESCRIBE=1 <app>/Contents/MacOS/TailmixMenu` reads the service
+  once and prints the menu it would show, with every submenu, and quits.

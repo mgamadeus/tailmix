@@ -53,6 +53,8 @@ public struct Profile: Equatable, Decodable {
     public var loginName: String
     public var profilePicURL: String
     public var controlURL: String
+    /// This Mac's addresses in the connection's tailnet.
+    public var selfIPs: [String]
 
     public init(id: String = "", name: String, kind: String = "tailscale", enabled: Bool,
                 runtimeState: String, backendState: String = "", selfDNSName: String = "",
@@ -60,7 +62,8 @@ public struct Profile: Equatable, Decodable {
                 acceptAllRoutes: Bool = false, acceptAllDNSRoutes: Bool = false,
                 routesInEffect: Bool = false, location: ProfileLocation? = nil,
                 keyExpiry: Date? = nil, keyExpired: Bool = false,
-                loginName: String = "", profilePicURL: String = "", controlURL: String = "") {
+                loginName: String = "", profilePicURL: String = "", controlURL: String = "",
+                selfIPs: [String] = []) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -80,6 +83,7 @@ public struct Profile: Equatable, Decodable {
         self.loginName = loginName
         self.profilePicURL = profilePicURL
         self.controlURL = controlURL
+        self.selfIPs = selfIPs
     }
 
     public init(from decoder: Decoder) throws {
@@ -103,6 +107,7 @@ public struct Profile: Equatable, Decodable {
         loginName = try c.decodeIfPresent(String.self, forKey: .loginName) ?? ""
         profilePicURL = try c.decodeIfPresent(String.self, forKey: .profilePicURL) ?? ""
         controlURL = try c.decodeIfPresent(String.self, forKey: .controlURL) ?? ""
+        selfIPs = try c.decodeIfPresent([String].self, forKey: .selfIPs) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -114,6 +119,7 @@ public struct Profile: Equatable, Decodable {
         case loginName
         case profilePicURL = "profilePicUrl"
         case controlURL = "controlUrl"
+        case selfIPs = "selfIps"
     }
 }
 
@@ -305,11 +311,19 @@ public struct Status: Equatable, Decodable {
     /// What the daemon wants the user to know, such as another Tailscale
     /// client being connected.
     public var warnings: [String]
+    /// The interfaces on which another Tailscale client is connected;
+    /// tailmix does not turn on beside one.
+    public var otherClients: [String]
+    /// Why tailmix is off when it turned itself off: "other_client".
+    public var offReason: String
 
-    public init(state: String = "up", profiles: [Profile] = [], warnings: [String] = []) {
+    public init(state: String = "up", profiles: [Profile] = [], warnings: [String] = [],
+                otherClients: [String] = [], offReason: String = "") {
         self.state = state
         self.profiles = profiles
         self.warnings = warnings
+        self.otherClients = otherClients
+        self.offReason = offReason
     }
 
     public init(from decoder: Decoder) throws {
@@ -317,9 +331,11 @@ public struct Status: Equatable, Decodable {
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
         profiles = try c.decodeIfPresent([Profile].self, forKey: .profiles) ?? []
         warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
+        otherClients = try c.decodeIfPresent([String].self, forKey: .otherClients) ?? []
+        offReason = try c.decodeIfPresent(String.self, forKey: .offReason) ?? ""
     }
 
-    private enum CodingKeys: String, CodingKey { case state, profiles, warnings }
+    private enum CodingKeys: String, CodingKey { case state, profiles, warnings, otherClients, offReason }
 }
 
 public struct Operator: Equatable, Decodable {
