@@ -663,25 +663,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             item.view = MenuBannerView(title: title, text: text, button: button, tone: tone, isEnabled: !busy, onPress: action)
             menu.addItem(item)
         }
-        switch serviceNeed {
-        case .install:
-            notice("Background service missing",
-                   "tailmix keeps its connections in a background service. Installing it asks for your Mac password once.",
-                   "Install Service", .info) { [weak self] in self?.installService() }
-        case .repair:
-            notice("The background service does not answer",
-                   "It is installed again and started. Connections and settings are kept.",
-                   "Repair Service", .warning) { [weak self] in self?.installService() }
-        case .update:
-            notice("Update ready",
-                   "The app was updated; its background service was not yet. Connections pause for a few seconds.",
-                   "Update Service", .info) { [weak self] in self?.installService() }
-        case .none:
-            if !model.isDaemonReachable {
-                let words = (lastError.map { $0 is TransportError ? nil : "\($0)" } ?? nil) ?? "This copy of the app carries no service to install."
-                notice("The background service is not running", words, nil, .warning)
-            }
-        }
         if let version = availableUpdate {
             if updateObstacle == nil {
                 notice("tailmix \(version) is available",
@@ -691,6 +672,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 notice("tailmix \(version) is available",
                        "This copy of the app cannot replace itself. Download the new version and move it to Applications.",
                        "Download…", .info) { [weak self] in self?.installAppUpdate() }
+            }
+        }
+        switch serviceNeed {
+        case .install:
+            notice("Background service missing",
+                   "tailmix keeps its connections in a background service. Installing it asks for your Mac password once.",
+                   "Install Service", .info) { [weak self] in self?.installService() }
+        case .repair:
+            notice("The background service does not answer",
+                   "It is installed again and started. Connections and settings are kept.",
+                   "Repair Service", .warning) { [weak self] in self?.installService() }
+        // A newer app brings a newer service: its update comes first, so the
+        // service is updated, and the password asked for, once.
+        case .update where availableUpdate != nil:
+            break
+        case .update:
+            notice("Update ready",
+                   "The app was updated; its background service was not yet. Connections pause for a few seconds.",
+                   "Update Service", .info) { [weak self] in self?.installService() }
+        case .none:
+            if !model.isDaemonReachable {
+                let words = (lastError.map { $0 is TransportError ? nil : "\($0)" } ?? nil) ?? "This copy of the app carries no service to install."
+                notice("The background service is not running", words, nil, .warning)
             }
         }
         guard model.isDaemonReachable else { return }

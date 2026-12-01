@@ -122,6 +122,8 @@ the top of the menu offers **Update tailmix**: the app downloads the release,
 takes it only if the same developer team signed it as the running app and
 Apple's notary service has checked it, puts it in its own place and starts
 again. Connections stay on; the menu then offers **Update Service** as above.
+While a newer app is known the menu offers only the app's update, so the
+service is updated once.
 
 A copy built on this Mac (ad hoc signature) does not look for releases. A copy
 that cannot replace itself, because it belongs to another user or was started
