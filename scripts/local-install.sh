@@ -10,7 +10,7 @@ set -eu
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 [ "$(uname -s)" = Darwin ] || { echo "macOS only" >&2; exit 1; }
 cd "$(dirname "$0")/.."
-script=dist/local/tailmix.app/Contents/Resources/service/install-service.sh
+script=dist/local/app.noindex/tailmix.app/Contents/Resources/service/install-service.sh
 [ -f "$script" ] || { echo "run scripts/local-build.sh first" >&2; exit 1; }
 sh "$script" "${SUDO_UID:-0}"
 /usr/local/bin/tailmix status
