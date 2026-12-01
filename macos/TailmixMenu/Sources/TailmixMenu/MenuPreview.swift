@@ -18,7 +18,7 @@ enum MenuPreview {
         let setUp = SetUpWindowController(handlers: .init(installService: {}, disconnectOtherClient: {}, addConnection: {}, closed: {}))
         let settings = SettingsWindowController(handlers: .init(
             setOpenAtLogin: { _ in }, setBadgePerConnection: { _ in }, setNotifySignIn: { _ in }, setSafetyCheck: { _ in },
-            serviceAction: {}, managerAction: {}))
+            appAction: {}, serviceAction: {}, managerAction: {}))
         let windows = (add.previewViews() + setUp.previewViews() + settings.previewViews()).map(panel)
         return write(row(menus, perRow: 4), to: base + "-menu.png")
             && write(row(windows, perRow: 2), to: base + "-windows.png")
@@ -87,6 +87,9 @@ enum MenuPreview {
     private static func empty() -> [NSView] {
         [
             MenuHeaderView(title: "tailmix", status: "No connections yet", isOn: true, onToggle: {}),
+            MenuBannerView(title: "tailmix v0.3.0 is available",
+                           text: "The app downloads it, checks that it comes from the same developer and starts again. Connections stay on.",
+                           button: "Update tailmix", tone: .info),
             separator(),
             MenuEmptyView(title: "Add your first connection",
                           text: "A connection is one tailnet. You can add several and have them on at the same time.",

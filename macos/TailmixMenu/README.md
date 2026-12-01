@@ -113,6 +113,20 @@ runs another version than the app carries. Each asks for the Mac's password.
 A first install starts turned off and makes the user the operator; an update
 keeps connections, settings and operator.
 
+## Updates
+
+The app looks for a newer release of this fork on GitHub once a day: one
+request to `github.com/mgamadeus/tailmix/releases/latest`. **Settings…** shows
+the version and has **Check Now**. When there is a newer release, a notice at
+the top of the menu offers **Update tailmix**: the app downloads the release,
+takes it only if the same developer team signed it as the running app and
+Apple's notary service has checked it, puts it in its own place and starts
+again. Connections stay on; the menu then offers **Update Service** as above.
+
+A copy built on this Mac (ad hoc signature) does not look for releases. A copy
+that cannot replace itself, because it belongs to another user or was started
+from the download without being moved, opens the release's page instead.
+
 ## Permissions
 
 Anyone can read tailmix's state. Changes need root, except for those made by

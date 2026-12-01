@@ -580,6 +580,9 @@ struct SettingsState: Equatable {
     var badgePerConnection = false
     var notifySignIn = true
     var safetyCheck = true
+    var appText = ""
+    /// nil hides the button.
+    var appButton: String?
     var serviceText = ""
     /// nil hides the button.
     var serviceButton: String?
@@ -595,6 +598,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var setBadgePerConnection: (Bool) -> Void
         var setNotifySignIn: (Bool) -> Void
         var setSafetyCheck: (Bool) -> Void
+        var appAction: () -> Void
         var serviceAction: () -> Void
         var managerAction: () -> Void
     }
@@ -644,6 +648,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             check("Turn off again when the internet stops working",
                   "Checked ten seconds after tailmix or a connection is turned on.",
                   state.safetyCheck, #selector(toggleSafety(_:))),
+            WindowParts.sectionTitle("Version"),
+            value("This app", state.appText, state.appButton, #selector(appAction)),
             WindowParts.sectionTitle("Service"),
             value("Background service", state.serviceText, state.serviceButton, #selector(serviceAction)),
             value("Who manages connections", state.managerText, state.managerButton, #selector(managerAction)),
@@ -679,11 +685,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     @objc private func toggleBadge(_ sender: NSButton) { handlers.setBadgePerConnection(sender.state == .on) }
     @objc private func toggleNotify(_ sender: NSButton) { handlers.setNotifySignIn(sender.state == .on) }
     @objc private func toggleSafety(_ sender: NSButton) { handlers.setSafetyCheck(sender.state == .on) }
+    @objc private func appAction() { handlers.appAction() }
     @objc private func serviceAction() { handlers.serviceAction() }
     @objc private func managerAction() { handlers.managerAction() }
 
     func previewViews() -> [NSView] {
-        state = SettingsState(openAtLogin: true, serviceText: "Running, same version as the app (v0.2.0)", serviceButton: "Repair…",
+        state = SettingsState(openAtLogin: true, appText: "v0.2.0. It looks for a new version once a day.", appButton: "Check Now",
+                              serviceText: "Running, same version as the app (v0.2.0)", serviceButton: "Repair…",
                               managerText: "You, without a password. Installing and updating ask for it.")
         let window = WindowParts.window(title: "tailmix Settings", content: content())
         return [window.contentView].compactMap { $0 }

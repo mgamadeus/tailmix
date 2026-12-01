@@ -209,12 +209,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private static let safetyTurnedOffKey = "SafetyTurnedOffAt"
     private static let safetyReportKey = "SafetyReport"
     private static let setUpDoneKey = "SetUpDone"
+    private static let updateLastCheckKey = "UpdateLastCheck"
     private static let backgroundRefreshInterval: TimeInterval = 10
     private static let openMenuRefreshInterval: TimeInterval = 1
 
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
     private var timer: Timer?
+    private var updateTimer: Timer?
     private var menuIsOpen = false
     /// Submenus of the open menu that are showing; rebuilding would close them.
     private var openSubmenus = 0
@@ -287,12 +289,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         timer = Timer.scheduledTimer(withTimeInterval: Self.backgroundRefreshInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshInBackground() }
         }
+        // Once a day is enough; the hourly look only finds out whether the day is over.
+        checkForUpdate(userAsked: false)
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkForUpdate(userAsked: false) }
+        }
     }
 
     /// A development aid: reads the service once, builds the menu as the app
     /// would and says what it holds, without showing anything:
     ///   TAILMIX_MENU_DESCRIBE=1 tailmix.app/Contents/MacOS/TailmixMenu
+    /// With TAILMIX_UPDATE_AVAILABLE=v9.9.9 it shows the menu as if that
+    /// version had been found; nothing is asked or downloaded.
     func describeMenu() -> String {
+        availableUpdate = ProcessInfo.processInfo.environment["TAILMIX_UPDATE_AVAILABLE"]
         UserDefaults.standard.register(defaults: [Self.notifySignInKey: true, Self.safetyCheckKey: true])
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         menu.autoenablesItems = false
@@ -315,7 +325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
         }
         let icon = statusItem.button?.image?.accessibilityDescription ?? "none"
-        let lines = ["icon: \(icon)", "service: \(serviceNeed)", "settings: \(settingsState)", "set-up: \(setUpState)"]
+        let update = "update: \(availableUpdate ?? "none"), this app \(appVersion ?? "without a version"), cannot replace itself: \(updateObstacle.map { "\($0)" } ?? "no")"
+        let lines = ["icon: \(icon)", "service: \(serviceNeed)", update, "settings: \(settingsState)", "set-up: \(setUpState)"]
         return (lines + describe(menu, indent: "")).joined(separator: "\n")
     }
 
@@ -669,6 +680,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             if !model.isDaemonReachable {
                 let words = (lastError.map { $0 is TransportError ? nil : "\($0)" } ?? nil) ?? "This copy of the app carries no service to install."
                 notice("The background service is not running", words, nil, .warning)
+            }
+        }
+        if let version = availableUpdate {
+            if updateObstacle == nil {
+                notice("tailmix \(version) is available",
+                       "The app downloads it, checks that it comes from the same developer and starts again. Connections stay on.",
+                       "Update tailmix", .info) { [weak self] in self?.installAppUpdate() }
+            } else {
+                notice("tailmix \(version) is available",
+                       "This copy of the app cannot replace itself. Download the new version and move it to Applications.",
+                       "Download…", .info) { [weak self] in self?.installAppUpdate() }
             }
         }
         guard model.isDaemonReachable else { return }
@@ -1503,6 +1525,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             badgePerConnection: showsBadgePerConnection,
             notifySignIn: UserDefaults.standard.bool(forKey: Self.notifySignInKey),
             safetyCheck: UserDefaults.standard.bool(forKey: Self.safetyCheckKey))
+        if let version = appVersion {
+            if updateObstacle == .notSigned {
+                state.appText = "\(version), built on this Mac. It does not update itself."
+            } else if let newer = availableUpdate {
+                state.appText = "\(version). \(newer) is available."
+                state.appButton = updateObstacle == nil ? "Update…" : "Download…"
+            } else if updateCheckRunning {
+                state.appText = "\(version). Looking for a new version…"
+            } else {
+                let looked = (UserDefaults.standard.object(forKey: Self.updateLastCheckKey) as? Date).map {
+                    " No newer one when it last looked: \(Self.updateCheckFormatter.string(from: $0))."
+                } ?? ""
+                state.appText = "\(version). It looks for a new version once a day.\(looked)"
+                state.appButton = "Check Now"
+            }
+        } else {
+            state.appText = "Built without a version. It does not update itself."
+        }
         let carriesService = ServiceInstaller.bundledVersion(resources: Bundle.main.resourceURL) != nil
         switch serviceNeed {
         case .install:
@@ -1546,6 +1586,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 },
                 setNotifySignIn: { on in UserDefaults.standard.set(on, forKey: Self.notifySignInKey) },
                 setSafetyCheck: { on in UserDefaults.standard.set(on, forKey: Self.safetyCheckKey) },
+                appAction: { [weak self] in
+                    guard let self else { return }
+                    if self.availableUpdate != nil { self.installAppUpdate() } else { self.checkForUpdate(userAsked: true) }
+                },
                 serviceAction: { [weak self] in self?.installService(evenIfFine: true) },
                 managerAction: { [weak self] in self?.authorizeOperator() }))
         }
@@ -1645,6 +1689,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         } else {
             statusItem.button?.performClick(nil)
         }
+    }
+
+    // MARK: App update
+
+    /// The newer version the releases name, once a look has found one.
+    private var availableUpdate: String?
+    private var updateCheckRunning = false
+
+    /// The version of this build; the service the app carries is built with it.
+    private var appVersion: String? { ServiceInstaller.bundledVersion(resources: Bundle.main.resourceURL) }
+    /// The developer team that signed this copy; a download has to come from the same one.
+    private lazy var appTeamID: String? = AppUpdateInstaller.teamID(ofApp: Bundle.main.bundleURL)
+    private lazy var updateObstacle: AppUpdate.Obstacle? = AppUpdateInstaller.obstacle(installed: Bundle.main.bundleURL)
+
+    private static let updateCheckFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        return formatter
+    }()
+
+    /// Asks which release is the newest: by itself once a day, and when
+    /// Settings asks. A copy built on this Mac never asks.
+    private func checkForUpdate(userAsked: Bool) {
+        guard let current = appVersion, appTeamID != nil, !updateCheckRunning else { return }
+        let lastCheck = UserDefaults.standard.object(forKey: Self.updateLastCheckKey) as? Date
+        guard userAsked || AppUpdate.isDue(lastCheck: lastCheck, now: Date()) else { return }
+        updateCheckRunning = true
+        updateWindows()
+        Task {
+            var failure: Error?
+            do {
+                let tag = try await AppUpdateInstaller.latestTag()
+                UserDefaults.standard.set(Date(), forKey: Self.updateLastCheckKey)
+                availableUpdate = AppUpdate.isNewer(tag, than: current) ? tag : nil
+            } catch {
+                failure = error
+            }
+            updateCheckRunning = false
+            // Rebuilding would close the submenu being browsed; wait for it.
+            if openSubmenus == 0 { rebuildMenu() } else { rebuildPending = true }
+            updateWindows()
+            if userAsked, let failure { showError("Could not look for a new version", failure) }
+        }
+    }
+
+    /// Downloads the version found, checks it, puts it in this app's place
+    /// and starts it. A copy that cannot replace itself opens the release's
+    /// page instead.
+    private func installAppUpdate() {
+        guard let tag = availableUpdate, !busy else { return }
+        guard updateObstacle == nil, let team = appTeamID, let identifier = Bundle.main.bundleIdentifier else {
+            menu.cancelTracking()
+            NSWorkspace.shared.open(AppUpdate.releasePageURL(tag: tag))
+            return
+        }
+        let installed = Bundle.main.bundleURL
+        afterMenuCloses {
+            self.busy = true
+            self.rebuildMenu()
+            Task {
+                do {
+                    try await AppUpdateInstaller.install(tag: tag, over: installed, teamID: team, bundleIdentifier: identifier)
+                    self.startAgain(installed)
+                } catch {
+                    self.busy = false
+                    self.rebuildMenu()
+                    self.showError("Could not update tailmix", error)
+                }
+            }
+        }
+    }
+
+    /// Starts the app that now lies in this one's place, once this one has quit.
+    private func startAgain(_ app: URL) {
+        let wait = Process()
+        wait.executableURL = URL(fileURLWithPath: "/bin/sh")
+        wait.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$2\"", "sh",
+                          String(ProcessInfo.processInfo.processIdentifier), app.path]
+        try? wait.run()
+        NSApp.terminate(nil)
     }
 
     // MARK: Service
