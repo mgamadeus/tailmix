@@ -82,8 +82,21 @@ open "/Applications/tailmix.app"
 
 `UNIVERSAL=1 make macos-app` builds for both Apple silicon and Intel Macs, which
 needs Xcode. The app is signed ad hoc, so Gatekeeper accepts it only on the
-Mac that built it. To run it on another Mac, sign it with your own identity:
-`CODESIGN_IDENTITY="Developer ID Application: …"`.
+Mac that built it.
+
+For other Macs, `scripts/release-macos.sh` builds the app for both
+architectures with the service inside, signs it and the service with your
+"Developer ID Application" identity (hardened runtime, signed timestamp) and
+has Apple's notary service check it:
+
+```sh
+CODESIGN_IDENTITY="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=name scripts/release-macos.sh
+```
+
+`NOTARY_PROFILE` names credentials stored once with
+`xcrun notarytool store-credentials`. The result is
+`dist/release/tailmix-<version>-macos.zip`: unpack it, move `tailmix.app` to
+Applications and open it.
 
 Tick **Open tailmix at login** in **Settings…** to start it automatically.
 

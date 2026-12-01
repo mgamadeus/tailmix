@@ -42,13 +42,26 @@ iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$iconset"
 rm -r "$(dirname "$iconset")"
 # With SERVICE_ARCHIVE and SERVICE_VERSION the app carries the tailmix service
 # (tailmix, tailmixd, the installer) and installs or updates it from its menu.
+# SERVICE_ARCHIVE names one archive, or one per architecture separated by ':'.
 if [ -n "${SERVICE_ARCHIVE:-}" ]; then
 	service="$app/Contents/Resources/service"
 	mkdir -p "$service"
-	cp "$SERVICE_ARCHIVE" "$service/"
+	old_ifs=$IFS
+	IFS=:
+	for archive in $SERVICE_ARCHIVE; do
+		cp "$archive" "$service/"
+	done
+	IFS=$old_ifs
 	cp ../../scripts/install.sh Resources/install-service.sh "$service/"
 	printf '%s\n' "${SERVICE_VERSION:?SERVICE_VERSION is required with SERVICE_ARCHIVE}" > "$service/VERSION"
 fi
 # Ad-hoc signing is enough to run locally and to register as a login item.
-codesign --force --sign "${CODESIGN_IDENTITY:--}" "$app"
+# CODESIGN_IDENTITY names a "Developer ID Application" identity for other Macs:
+# Apple's notary service asks for the hardened runtime and a signed timestamp
+# (scripts/release-macos.sh does the whole release build).
+if [ -n "${CODESIGN_IDENTITY:-}" ] && [ "$CODESIGN_IDENTITY" != - ]; then
+	codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$app"
+else
+	codesign --force --sign - "$app"
+fi
 echo "Built $app"
