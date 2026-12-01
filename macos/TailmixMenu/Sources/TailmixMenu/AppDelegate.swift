@@ -1060,14 +1060,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         model.warnings.isEmpty ? "" : "\n\n" + model.warnings.map { "Warning: \($0)" }.joined(separator: "\n")
     }
 
+    /// The tailmix command the administrator prompt runs: only the link the
+    /// installer puts into a root-owned folder. A copy in a folder the user
+    /// can write (Homebrew's, for one) would run as root whatever it is.
+    private static let tailmixCommandPath = "/usr/local/bin/tailmix"
+
     private func tailmixCommand() -> String? {
-        let candidates = ["/usr/local/bin/tailmix", "/opt/homebrew/bin/tailmix"]
-        guard let cli = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            showError("Could not find the tailmix command",
-                      TransportError("Looked in \(candidates.joined(separator: " and "))."))
+        let path = Self.tailmixCommandPath
+        guard FileManager.default.isExecutableFile(atPath: path) else {
+            showError("Could not find the tailmix command", TransportError("Looked for \(path)."))
             return nil
         }
-        return cli
+        guard Self.isRootOwned(path) else {
+            showError("Could not use the tailmix command",
+                      TransportError("\(path) or its folder does not belong to root, so it is not run as administrator."))
+            return nil
+        }
+        return path
+    }
+
+    /// Whether the file behind path, and the folder it lies in, belong to root.
+    private static func isRootOwned(_ path: String) -> Bool {
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        let owners = [path, (path as NSString).deletingLastPathComponent,
+                      resolved.path, resolved.deletingLastPathComponent().path].map {
+            (try? FileManager.default.attributesOfItem(atPath: $0))?[.ownerAccountID] as? NSNumber
+        }
+        return owners.allSatisfy { $0?.intValue == 0 }
     }
 
     /// Runs a tailmix command behind the administrator prompt, then shows the
@@ -1148,12 +1167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     @objc private func authorizeOperator() {
-        let candidates = ["/usr/local/bin/tailmix", "/opt/homebrew/bin/tailmix"]
-        guard let cli = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            showError("Could not find the tailmix command",
-                      TransportError("Looked in \(candidates.joined(separator: " and ")). Run: sudo tailmix operator set \(NSUserName())"))
-            return
-        }
+        guard let cli = tailmixCommand() else { return }
         // The command is built from a fixed path and a numeric uid only.
         let command = "'\(cli)' operator set \(currentUID)"
         let source = "do shell script \"\(command)\" with administrator privileges"

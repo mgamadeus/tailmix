@@ -121,12 +121,14 @@ public enum ConnectionAdmin {
     private static func backgroundLogin(cli: String, name: String, loginServer: String?) -> String {
         var login = "\(quoted(cli)) ts --profile \(name) login --timeout=\(loginWait)"
         if let loginServer {
-            login += " --login-server=\(loginServer)"
+            // Quoted: the brackets of an IPv6 address are pattern characters to a shell.
+            login += " --login-server=\(quoted(loginServer))"
         }
         return "{ \(login) >/dev/null 2>&1 & }"
     }
 
-    /// The command path comes from a fixed list, never from input.
+    /// Single quotes around a value. The command path is fixed, the login
+    /// server is checked before; neither comes unchecked from input.
     private static func quoted(_ path: String) -> String {
         "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }

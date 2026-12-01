@@ -47,7 +47,7 @@ import Testing
         let connection = try NewConnection(name: "infra", loginServer: "https://headscale.example.com")
         let command = ConnectionAdmin.addCommand(cli: Self.cli, connection, tailmixIsPaused: false)
         #expect(command == "'/usr/local/bin/tailmix' profiles add infra && "
-            + "{ '/usr/local/bin/tailmix' ts --profile infra login --timeout=10m --login-server=https://headscale.example.com >/dev/null 2>&1 & }")
+            + "{ '/usr/local/bin/tailmix' ts --profile infra login --timeout=10m --login-server='https://headscale.example.com' >/dev/null 2>&1 & }")
     }
 
     @Test func buildsTheOtherCommands() throws {
