@@ -55,21 +55,21 @@ import Testing
     }
 
     @Test func asksForTheSameTeamAndApplesCheck() {
-        let requirement = AppUpdate.requirement(teamID: "3M6L73V89H")
-        #expect(requirement?.contains("certificate leaf[subject.OU] = \"3M6L73V89H\"") == true)
+        let requirement = AppUpdate.requirement(teamID: "A1B2C3D4E5")
+        #expect(requirement?.contains("certificate leaf[subject.OU] = \"A1B2C3D4E5\"") == true)
         #expect(requirement?.hasPrefix("anchor apple generic and ") == true)
         #expect(requirement?.hasSuffix(" and notarized") == true)
         #expect(AppUpdate.requirement(teamID: "") == nil)
-        #expect(AppUpdate.requirement(teamID: "3M6L73V89") == nil)
-        #expect(AppUpdate.requirement(teamID: "3m6l73v89h") == nil)
+        #expect(AppUpdate.requirement(teamID: "A1B2C3D4E") == nil)
+        #expect(AppUpdate.requirement(teamID: "a1b2c3d4e5") == nil)
         #expect(AppUpdate.requirement(teamID: "X\" or true") == nil)
     }
 
     @Test func saysWhyACopyDoesNotReplaceItself() {
-        #expect(AppUpdate.obstacle(appPath: "/Applications/tailmix.app", teamID: "3M6L73V89H", writable: true) == nil)
+        #expect(AppUpdate.obstacle(appPath: "/Applications/tailmix.app", teamID: "A1B2C3D4E5", writable: true) == nil)
         #expect(AppUpdate.obstacle(appPath: "/Applications/tailmix.app", teamID: nil, writable: true) == .notSigned)
-        #expect(AppUpdate.obstacle(appPath: "/Applications/tailmix.app", teamID: "3M6L73V89H", writable: false) == .notWritable)
-        #expect(AppUpdate.obstacle(appPath: "/private/var/folders/x/T/AppTranslocation/ABCD/d/tailmix.app", teamID: "3M6L73V89H", writable: true)
+        #expect(AppUpdate.obstacle(appPath: "/Applications/tailmix.app", teamID: "A1B2C3D4E5", writable: false) == .notWritable)
+        #expect(AppUpdate.obstacle(appPath: "/private/var/folders/x/T/AppTranslocation/ABCD/d/tailmix.app", teamID: "A1B2C3D4E5", writable: true)
             == .runsFromDownload)
     }
 
@@ -80,7 +80,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: app) }
         #expect(AppUpdateInstaller.teamID(ofApp: app) == nil)
         #expect(AppUpdateInstaller.obstacle(installed: app) == .notSigned)
-        #expect(throws: AppUpdateInstaller.Failure.self) { try AppUpdateInstaller.verifySignature(app: app, teamID: "3M6L73V89H") }
+        #expect(throws: AppUpdateInstaller.Failure.self) { try AppUpdateInstaller.verifySignature(app: app, teamID: "A1B2C3D4E5") }
     }
 
     /// The whole way against the real releases, for a build made to be handed
