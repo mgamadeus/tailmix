@@ -483,6 +483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             if merged != identities { identities = merged }
             if !snapshot.status.profiles.isEmpty { UserDefaults.standard.set(true, forKey: Self.setUpDoneKey) }
             addWindow?.update(profiles: snapshot.status.profiles)
+            checkNewlyConnected(snapshot.status)
         }
         rebuildModel()
         updateWindows()
@@ -1170,6 +1171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     case .success:
                         if let reachableBefore {
                             self.safetyTurnedOffAt = nil
+                            if reachableBefore { self.answeredBeforeChangeAt = Date() }
                             self.scheduleSafetyCheck(reachableBefore: reachableBefore, after: description)
                         }
                     case .failure(let error):
@@ -1239,6 +1241,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
     /// Only the newest change is checked.
     private var safetyGeneration = 0
+    /// When the internet last answered right before a change the user asked
+    /// for. A sign-in finishes in the browser, later than that change; the
+    /// connection that comes on then is checked against this.
+    private var answeredBeforeChangeAt: Date?
+    /// The connections that were on at the last reading; nil before the first.
+    private var connectedBefore: Set<String>?
+
+    /// A connection takes over routes and names when it comes on, which can
+    /// be minutes after it was added: at the end of its sign-in. That moment
+    /// gets the same check as turning tailmix on.
+    private func checkNewlyConnected(_ status: Status) {
+        let connected = Set(status.profiles.filter { $0.runtimeState == "running" }.map(\.id))
+        defer { connectedBefore = connected }
+        guard let before = connectedBefore, status.state != "down" else { return }
+        let new = status.profiles.filter { connected.contains($0.id) && !before.contains($0.id) }.map(\.name)
+        guard !new.isEmpty, UserDefaults.standard.bool(forKey: Self.safetyCheckKey),
+              let answered = answeredBeforeChangeAt, Date().timeIntervalSince(answered) < 900 else { return }
+        scheduleSafetyCheck(reachableBefore: true, after: "connect \(new.joined(separator: ", "))")
+    }
 
     /// Ten seconds after a change that can take the internet away, asks
     /// whether it still answers. If it answered before and does not now,
@@ -1421,6 +1442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                             self.expectSignIn(for: connection.name, within: 600)
                             if let reachableBefore {
                                 self.safetyTurnedOffAt = nil
+                                if reachableBefore { self.answeredBeforeChangeAt = Date() }
                                 self.scheduleSafetyCheck(reachableBefore: reachableBefore, after: "add \(connection.name)")
                             }
                             completion(nil)
