@@ -1309,7 +1309,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     private func showSafetyAlert() {
-        menu.cancelTracking()
+        afterMenuCloses { self.runSafetyAlert() }
+    }
+
+    private func runSafetyAlert() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -1361,17 +1364,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     if thenTurnOn { self.turnOn() }
                     return
                 }
-                NSApp.activate(ignoringOtherApps: true)
-                let alert = NSAlert()
-                alert.alertStyle = .warning
-                alert.messageText = "Tailscale is still connected"
-                alert.informativeText = commands.isEmpty
-                    ? "tailmix found no Tailscale command to disconnect it with. Disconnect it in the Tailscale app, then turn tailmix on."
-                    : "tailmix asked Tailscale to disconnect, but it is still connected. Disconnect it in the Tailscale app, then turn tailmix on."
-                alert.addButton(withTitle: "OK")
-                if thenTurnOn { alert.addButton(withTitle: "Turn On Anyway") }
-                if alert.runModal() == .alertSecondButtonReturn {
-                    self.turnOn(force: true)
+                let foundCommand = !commands.isEmpty
+                self.afterMenuCloses {
+                    NSApp.activate(ignoringOtherApps: true)
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = "Tailscale is still connected"
+                    alert.informativeText = foundCommand
+                        ? "tailmix asked Tailscale to disconnect, but it is still connected. Disconnect it in the Tailscale app, then turn tailmix on."
+                        : "tailmix found no Tailscale command to disconnect it with. Disconnect it in the Tailscale app, then turn tailmix on."
+                    alert.addButton(withTitle: "OK")
+                    if thenTurnOn { alert.addButton(withTitle: "Turn On Anyway") }
+                    if alert.runModal() == .alertSecondButtonReturn {
+                        self.turnOn(force: true)
+                    }
                 }
             }
         }
@@ -1675,12 +1681,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private func installService(evenIfFine: Bool = false) {
         guard let script = ServiceInstaller.installScript(resources: Bundle.main.resourceURL) else { return }
         if serviceNeed == .none && !evenIfFine { return }
+        afterMenuCloses {
+            self.runAsAdministrator(ServiceInstaller.installCommand(script: script, uid: getuid()),
+                                    failureTitle: "Could not install the tailmix service")
+            self.installedServiceVersion = self.readInstalledServiceVersion()
+            self.refreshNow()
+            self.rebuildMenu()
+        }
+    }
+
+    /// Runs work that shows a dialog or a password prompt once the menu is
+    /// really gone. A button inside the menu is pressed while the menu still
+    /// tracks the keyboard; a prompt opened then gets no key at all. The
+    /// run loop's default mode comes back only when that tracking has ended.
+    private func afterMenuCloses(_ work: @escaping @MainActor () -> Void) {
         menu.cancelTracking()
-        runAsAdministrator(ServiceInstaller.installCommand(script: script, uid: getuid()),
-                           failureTitle: "Could not install the tailmix service")
-        installedServiceVersion = readInstalledServiceVersion()
-        refreshNow()
-        rebuildMenu()
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated { work() }
+        }
     }
 
     /// The tailmix command the administrator prompt runs: only the link the
@@ -1778,19 +1796,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     // MARK: Operator
 
     @objc private func authorizeOperator() {
-        guard let cli = tailmixCommand() else { return }
-        // The command is built from a fixed path and a numeric uid only.
-        let command = "'\(cli)' operator set \(currentUID)"
-        let source = "do shell script \"\(command)\" with administrator privileges"
-        var errorInfo: NSDictionary?
-        NSApp.activate(ignoringOtherApps: true)
-        NSAppleScript(source: source)?.executeAndReturnError(&errorInfo)
-        if let errorInfo, (errorInfo[NSAppleScript.errorNumber] as? Int) != -128 {
-            let message = errorInfo[NSAppleScript.errorMessage] as? String ?? "unknown error"
-            showError("Could not make \(NSUserName()) the operator", TransportError(message))
+        afterMenuCloses {
+            guard let cli = self.tailmixCommand() else { return }
+            // The command is built from a fixed path and a numeric uid only.
+            self.runAsAdministrator("'\(cli)' operator set \(self.currentUID)",
+                                    failureTitle: "Could not allow \(NSUserName()) to change tailmix")
         }
-        refreshNow()
-        rebuildMenu()
     }
 
     private func showError(_ title: String, _ error: Error) {
