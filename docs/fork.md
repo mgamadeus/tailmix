@@ -404,13 +404,16 @@ As of 2026-12-02, all on one Mac (Apple silicon, macOS 27.2.1).
   after a trial on one Mac: [dns-default-route-plan.md](dns-default-route-plan.md) — a fallback is no longer
   imported, an override still is, and one menu item per connection ("Look Up Everything Through This Tailnet")
   sets the choice. On that Mac the item was read as text in the real menu; nobody has clicked it.
-- **The device's name in a tailnet follows the system's host name at the service's start.** tailmix sets none.
-  On a Mac without a fixed host name (`scutil --get HostName`: not set) the system's name depends on the network
-  it is in, so a restart of the service can rename the device in every tailnet: seen twice on 2026-12-02 — at one
-  restart the name became the Mac's local host name, at the next, in another network (`hostname`: `Mac.localdomain`),
-  it became `mac` again; each time the name before stopped resolving for the other devices. The Mac's local host
-  name (`scutil --get LocalHostName`) did not change. `tailmix ts -p <profile> set --hostname <name>` pins it for one
-  connection (named by the service's own error text; not tried here). A fixed name set by tailmix is not built.
+- **Up to `v0.2.0-dev.110` the device's name in a tailnet follows the system's host name at the service's start.**
+  tailmix set none, and on a Mac without a fixed host name (`scutil --get HostName`: not set) the system's name
+  depends on the network it is in. Seen twice on 2026-12-02: at one restart of the service the device was renamed
+  to the Mac's local host name in every tailnet, at the next, in another network (`hostname`: `Mac.localdomain`),
+  back to `mac`; each time the name before stopped resolving for the other devices. **Changed on the branch,
+  not released, tried on no Mac:** on macOS the service reads the set host name, else the local host name
+  (`scutil --get LocalHostName`, which did not change between the networks), once at its start, and every
+  connection reports that one (`cmd/tailmixd/devicename_darwin.go`; a node against Tailscale's test login server
+  reports the name it is given). A hostname set for one connection (`tailmix ts -p <profile> set --hostname`)
+  still wins. With the update a device whose name came from the network is renamed once more, then keeps it.
 - The list under **Devices** and the grey lines under a connection's actions are built on the branch and covered
   by tests of the service's answer and of what the menu holds; on one Mac they were read as text in the real menu
   (2026-12-02), **not looked at**. Tests do

@@ -170,8 +170,13 @@ The CLI and API use five deliberately separate names:
 - **Profile name** is the locally unique operator-chosen handle, such as
   `work`. It is the only CLI selector and is never sent to a tailnet.
 - **Device hostname** is the name advertised by that profile's Tailscale
-  engine. tailmix does not set it: a new profile reports the OS hostname, like
-  `tailscaled`. Change it with `tailmix ts -p <name> set --hostname <hostname>`.
+  engine. A profile reports the OS hostname, like `tailscaled` — except on
+  macOS, where the kernel's host name follows the network unless an
+  administrator fixed it: there the daemon reads the host name once at its
+  start (`scutil --get HostName`, else `LocalHostName`) and every profile
+  reports that one, so the device keeps its name from network to network.
+  A hostname set for one profile wins:
+  `tailmix ts -p <name> set --hostname <hostname>`.
   It is never a profile selector.
 - **Tailnet DNS suffix** and **node DNS names** are observed from the profile's
   control-plane state. They are read-only status and routing data.

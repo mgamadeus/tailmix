@@ -162,6 +162,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stderr, "effective IP pools: IPv4 %s, IPv6 %s\n", st.SyntheticPool, st.SyntheticPoolV6)
+	// The name itself stays out of the log.
+	if source := installDeviceName(); source != "" {
+		fmt.Fprintf(stderr, "device name: fixed, from the host's %s\n", source)
+	} else if runtime.GOOS == "darwin" {
+		fmt.Fprintln(stderr, "device name: no host name setting was readable; the system's host name of the moment is in use")
+	}
 	_ = stdout
 	var updater binaryUpdater
 	if *autoUpdate && *updateRoot != "" {
