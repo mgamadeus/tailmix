@@ -2063,6 +2063,8 @@ imports are shown by "dns routes list".
 The default list also includes every detected DNS route; --available shows only
 detected routes.
 The root suffix "." selects a profile's default DNS resolver route.
+A root route with source "fallback" is listed but not imported by accept-all;
+binding "." to its profile selects it.
 `
 
 const dnsSearchHelp = `Usage:

@@ -12,6 +12,7 @@ import (
 	"github.com/maisem/tailmix/tunmux"
 	"tailscale.com/ipn"
 	"tailscale.com/tailcfg"
+	"tailscale.com/types/dnstype"
 )
 
 func TestTSNetEngineAcceptsProvidedTunBeforeStart(t *testing.T) {
@@ -188,5 +189,42 @@ func TestTSNetEngineDNSContextBoundsSharedCapacity(t *testing.T) {
 	}
 	if len(engine.dnsSlots) != 16 {
 		t.Fatalf("timed-out callers released active backend slots: %d", len(engine.dnsSlots))
+	}
+}
+
+func TestDefaultDNSRouteSeparatesOverrideFromFallback(t *testing.T) {
+	override := []*dnstype.Resolver{{Addr: "192.0.2.1"}}
+	fallback := []*dnstype.Resolver{{Addr: "192.0.2.2"}, nil}
+	for _, test := range []struct {
+		name               string
+		override, fallback []*dnstype.Resolver
+		wantSource         string
+		wantResolver       string
+	}{
+		{name: "override", override: override, wantSource: "default", wantResolver: "192.0.2.1"},
+		{name: "fallback", fallback: fallback, wantSource: "fallback", wantResolver: "192.0.2.2"},
+		{name: "both", override: override, fallback: fallback, wantSource: "default", wantResolver: "192.0.2.1"},
+		{name: "none"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			route, ok := defaultDNSRoute(test.override, test.fallback)
+			if test.wantSource == "" {
+				if ok {
+					t.Fatalf("route = %+v, want none", route)
+				}
+				return
+			}
+			if !ok || route.Domain != "." || route.Source != test.wantSource {
+				t.Fatalf("route = %+v, %v; want root route with source %q", route, ok, test.wantSource)
+			}
+			if len(route.Resolvers) != 1 || route.Resolvers[0].Addr != test.wantResolver {
+				t.Fatalf("resolvers = %v, want only %s", route.Resolvers, test.wantResolver)
+			}
+			for _, in := range append(test.override, test.fallback...) {
+				if in == route.Resolvers[0] {
+					t.Fatal("route aliases the netmap's resolver storage")
+				}
+			}
+		})
 	}
 }

@@ -177,8 +177,11 @@ Rules:
 - Exact suffixes have one binding; overlapping suffixes use longest-suffix
   match, so a subtree can be pinned to another profile.
 - A profile-wide DNS accept-all flag continuously imports that profile's
-  MagicDNS, split-DNS, and default/fallback resolver behavior, including routes
+  MagicDNS, split-DNS, and default resolver routes, including routes
   advertised later. It never imports search domains.
+- A tailnet's fallback resolvers are offered as a root route with source
+  `fallback`. That route is listed but never imported; only an exact binding
+  of `.` to its profile selects it.
 - A binding is installed only while the selected profile reports an equal or
   covering MagicDNS or split-DNS route. Otherwise it remains desired and no
   other profile is substituted.
@@ -437,8 +440,8 @@ Core contract tests:
 - Route withdrawal removes only the affected host route while preserving its
   desired binding.
 - Nested DNS bindings select profiles by longest suffix.
-- DNS accept-all follows MagicDNS, split, and default/fallback resolution from
-  one profile without importing its search domains.
+- DNS accept-all follows MagicDNS, split, and default resolution from one
+  profile without importing its search domains or its fallback resolvers.
 - Ambiguous MagicDNS suffixes and all split-DNS routes require an exact binding
   or profile-wide accept-all policy.
 - Private DNS resolver queries use the selected profile even when resolver

@@ -296,16 +296,8 @@ func (e *TSNetEngine) Status(ctx context.Context) (Status, error) {
 					Resolvers: cloneResolvers(resolvers),
 				})
 			}
-			defaultResolvers := nm.DNS.Resolvers
-			if len(defaultResolvers) == 0 {
-				defaultResolvers = nm.DNS.FallbackResolvers
-			}
-			if len(defaultResolvers) != 0 {
-				dnsRoutes = append(dnsRoutes, DNSRouteStatus{
-					Domain:    ".",
-					Source:    "default",
-					Resolvers: cloneResolvers(defaultResolvers),
-				})
+			if route, ok := defaultDNSRoute(nm.DNS.Resolvers, nm.DNS.FallbackResolvers); ok {
+				dnsRoutes = append(dnsRoutes, route)
 			}
 			seenSearchDomains := map[string]bool{}
 			for _, raw := range nm.DNS.Domains {
@@ -352,6 +344,21 @@ func (e *TSNetEngine) Status(ctx context.Context) (Status, error) {
 		ProfilePicURL:   profilePicURL,
 		ControlURL:      controlURL,
 	}, nil
+}
+
+// defaultDNSRoute returns the root route a netmap offers. Resolvers that
+// override local DNS have source "default". Fallback resolvers alone have
+// source "fallback": Tailscale uses them only where a purely split
+// configuration cannot work, so they are offered but not imported.
+func defaultDNSRoute(override, fallback []*dnstype.Resolver) (DNSRouteStatus, bool) {
+	source, resolvers := "default", override
+	if len(resolvers) == 0 {
+		source, resolvers = "fallback", fallback
+	}
+	if len(resolvers) == 0 {
+		return DNSRouteStatus{}, false
+	}
+	return DNSRouteStatus{Domain: ".", Source: source, Resolvers: cloneResolvers(resolvers)}, true
 }
 
 func serviceStatuses(services map[tailcfg.ServiceName]tailcfg.ServiceDetails, magicDNSSuffix string) []ServiceStatus {

@@ -268,6 +268,13 @@ func BuildDNS(st state.State, statuses []profile.Status) DNSPlan {
 				if domain == "" {
 					continue
 				}
+				if available.Source == "fallback" {
+					// Fallback resolvers are offered, not ordered: only an
+					// exact binding selects them. Skip the route here rather
+					// than import it inactive, because any imported entry
+					// overrides the automatic tier at its suffix.
+					continue
+				}
 				importCandidates[domain] = addDNSCandidate(importCandidates[domain], DNSEntry{
 					Domain:        domain,
 					ProfileID:     configured.ID,
@@ -565,8 +572,10 @@ func dnsSourcePriority(source string) int {
 		return 1
 	case "default":
 		return 2
-	default:
+	case "fallback":
 		return 3
+	default:
+		return 4
 	}
 }
 

@@ -214,6 +214,8 @@ between entries for the same suffix:
 An explicit suffix binding must be covered by a route advertised by the
 selected profile. Ambiguous accept-all or MagicDNS suffixes remain disabled.
 The root suffix `.` represents a profile's default resolver route.
+Fallback resolvers are offered as a root route with source `fallback`, which
+accept-all never imports; an explicit binding of `.` selects it.
 The exit-node default is derived rather than persisted, so an explicit root
 binding overrides it and remains installed after the exit node is cleared.
 

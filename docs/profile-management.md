@@ -338,11 +338,15 @@ Validation and containment use Tailscale's `util/dnsname` parser and `FQDN`
 semantics, so DNS labels are not incorrectly restricted to hostname syntax.
 
 `set --accept-all=true` follows the profile's complete current and future DNS
-route configuration: its MagicDNS suffix, split-DNS routes, and Tailscale's
-configured default/fallback resolver behavior. It does not import the profile's
+route configuration: its MagicDNS suffix, split-DNS routes, and the default
+resolvers its tailnet orders for every name. It does not import the profile's
 search domains; `tailmix dns search` remains the only way to change the OS
 search list. Setting the flag to `false` removes only the profile-wide import
 policy and retains exact suffix bindings.
+
+A tailnet's fallback resolvers are not such an order. They are listed as a
+root route with source `fallback` and are never imported;
+`tailmix dns routes bind --profile <profile> .` selects them.
 
 Each active profile contributes observed DNS capabilities from its netmap:
 
@@ -998,7 +1002,7 @@ the tier breaks ties for the same suffix. A desired exact binding acts as
 either an installed route or a fail-closed waiting barrier for its suffix.
 
 MagicDNS routes terminate in tailmix's aggregate authoritative resolver.
-Split-DNS and accepted default/fallback resolution terminate in profile-scoped
+Split-DNS, default, and bound fallback resolution terminate in profile-scoped
 forwarders that reuse Tailscale's resolver behavior with dials bound to the
 selected engine. A single shared dialer cannot be used because resolver IPs can
 overlap between profiles.
@@ -1245,8 +1249,8 @@ Unit tests should cover:
 - Split-DNS routes requiring an exact binding or accept-all policy and
   forwarding UDP, TCP, and DoH through the selected profile even when resolver
   IPs overlap.
-- DNS accept-all importing MagicDNS, split, and default/fallback resolution but
-  never the profile's search-domain list.
+- DNS accept-all importing MagicDNS, split, and default resolution but never
+  the profile's search-domain list or its fallback resolvers.
 - Exact DNS bindings overriding accept-all imports, with identical imports from
   multiple profiles failing as ambiguous.
 - DNS bindings not creating application routes for returned IP addresses.

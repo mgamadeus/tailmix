@@ -121,6 +121,10 @@ sudo tailmix dns search add corp.example.com
 sudo tailmix dns routes set -p work --accept-all=true   # or accept all of work's DNS routes
 ```
 
+A tailnet's fallback resolvers are listed by `tailmix dns routes list` but not
+imported. `sudo tailmix dns routes bind -p work .` sends every other name to
+them.
+
 ## Routes at home (macOS)
 
 If a tailnet's subnet routes cover your home network, you only need them away
