@@ -358,7 +358,7 @@ fork; each one means reading the difference, and this fork answers for a service
 
 ## What has been tried, and what not
 
-As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
+As of 2026-12-02, all on one Mac (Apple silicon, macOS 27.2.1).
 
 | Tried | How |
 |---|---|
@@ -368,6 +368,8 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
 | The released build starts and stays up | started for seconds beside the installed app |
 | The update: decision logic, signature check on real apps, the whole way in a temporary folder | unit tests, and the runs described above |
 | The service's guards and the operator's rights | Go tests and a test service |
+| The per-zone DNS mode with a released service, before any new code ran | 2026-12-02, with the recorder: 4½ minutes, no name failed that did not fail before; back with one command ([dns-default-route-plan.md](dns-default-route-plan.md) › "What the test showed") |
+| The DNS change, the device list and the lines under the actions, in a real service and a real menu | 2026-12-02, the ad hoc build `v0.2.0-dev.108`, the service updated by a person through "Update Service": read afterwards and watched with the recorder across a sleep and a wake on another network; the menu read as text (`TAILMIX_MENU_DESCRIBE`) |
 
 | Not tried by anyone | |
 |---|---|
@@ -379,6 +381,8 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
 | "Disconnect Tailscale and Turn On" against a really connected Tailscale app; a real outage that triggers the safety check | |
 | Turning one of two connections off; overlapping routes of two tailnets; a peer in the second tailnet | |
 | Taking in upstream; putting the signing identity and the notary profile on a second Mac | |
+| A click on "Look Up Everything Through This Tailnet" or on a device's "Copy Name" / "Copy Address"; the look and the width of a connection's menu with the grey lines; how an open **Devices** submenu takes the list when the answer arrives | the menu was read as text only |
+| An override (resolvers ordered for every name) from a real tailnet | tests only |
 
 ## Known limits
 
@@ -395,14 +399,18 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
   [dns-default-route-plan.md](dns-default-route-plan.md) says how real traffic through one can be tried, and what
   the DNS change does for it.
 - A tailnet's fallback resolvers become the resolver for every name on the Mac ("How one Mac is in several
-  tailnets") in every released version. The fix is planned and reviewed; **its service part and the menu item are
-  built on the branch, tried on no Mac and not released**:
-  [dns-default-route-plan.md](dns-default-route-plan.md) — a fallback is no longer imported, an override still is,
-  and one menu item per connection ("Look Up Everything Through This Tailnet") sets the choice. The item's states
-  are covered by tests from sample statuses; it has not been seen in a real menu, and nobody has clicked it. The
-  plan also says how the per-zone mode can be watched on a Mac before any new code runs there, and the way back.
+  tailnets") in every release up to `v0.2.0-dev.86`. The fix is **built on the branch and tried on one Mac
+  (2026-12-02), not released**: [dns-default-route-plan.md](dns-default-route-plan.md) — a fallback is no longer
+  imported, an override still is, and one menu item per connection ("Look Up Everything Through This Tailnet")
+  sets the choice. On that Mac the item was read as text in the real menu; nobody has clicked it.
+- **The device's name in a tailnet follows the system's host name at the service's start.** tailmix sets none.
+  On a Mac without a fixed host name (`scutil --get HostName`: not set) the system's name depends on the network
+  it is in, so a restart of the service can rename the device in every tailnet: seen 2026-12-02, the old name
+  stopped resolving for the other devices. `tailmix ts -p <profile> set --hostname <name>` pins it for one
+  connection (named by the service's own error text; not tried here). A fixed name set by tailmix is not built.
 - The list under **Devices** and the grey lines under a connection's actions are built on the branch and covered
-  by tests of the service's answer and of what the menu holds; **neither has been seen in a real menu**. Tests do
+  by tests of the service's answer and of what the menu holds; on one Mac they were read as text in the real menu
+  (2026-12-02), **not looked at**. Tests do
   not show how the open menu takes the list when the answer arrives (the **Devices** submenu is filled in place),
   nor how wide the longest lines make a connection's menu. A service from before the list answers "not found", so
   the row is greyed out until the service is updated.

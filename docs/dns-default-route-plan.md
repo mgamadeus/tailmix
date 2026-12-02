@@ -6,8 +6,8 @@ changed" at the end). **Built 2026-12-02, in the repository only:** the service'
 and the import that skips it, H1, H3, H4, the tests of steps 1–5 and the in-process half of step 7 — and the
 app's part: the menu item with its tests from sample statuses (step 6 without the preview picture), "Remove…"
 that takes the connection's binding along, and the internet check after "Update Service" ("What was built" at the
-end). Not built: H2, H5, the test service of step 7. **Nothing was changed on any Mac, nothing is released; the
-app with the item has not been started on any Mac.**
+end). Not built: H2, H5, the test service of step 7. **Tried on one Mac on 2026-12-02 — steps 6a and 6b, "What the
+test showed" at the end. Not released.**
 Times are UTC. Tailscale's
 behaviour is read from the version this repository builds against, `tailscale.com v1.104.7`.
 
@@ -265,7 +265,8 @@ fork publishes no Linux build.
 
 ## What is not known
 
-- How macOS behaves with a few hundred files under `/etc/resolver`, how fast it picks up a change, and whether
+- (Answered in part by "What the test showed": a few hundred files work, and three rewrites in a row disturbed
+  nothing that was measured.) How macOS behaves with a few hundred files under `/etc/resolver`, how fast it picks up a change, and whether
   rewriting unchanged files disturbs lookups — 6a measures it.
 - Whether macOS follows a public alias to a tailnet name across the per-zone resolvers, and whether it skips a
   first resolver that does not answer.
@@ -322,6 +323,26 @@ Where the app differs from "App" and "Mixed versions" above:
 
 Counter-check: with the skip switched off, four of the new tests fail. Not built: H2 and H5 (6a decides them), the
 test service of step 7. Not run: anything on Linux beyond `go vet`; the app with the item, on any Mac.
+
+## What the test showed
+
+2026-12-02, on the Mac the plan's readings come from (two tailnets: one sends fallback resolvers, the other
+nothing for other names), with the recorder. Sample counts and times are the recorder's.
+
+| Step | What was done | Seen |
+|---|---|---|
+| 6a | with the released service `v0.2.0-dev.82`: `.` bound to the connection that offers no resolvers, 4½ minutes, 52 samples, then unbound; a watchdog stood by to unbind after three failed checks | the binding waited (`dns_route_not_advertised`), the other connection's root route was `overridden`; 334 files, the network's own name server first; **no name failed that did not fail before**; the Mac's own names in at most 3 ms, an ordinary name in at most 18 ms; four real device names of each connection resolved; an ordinary name asked directly at tailmix got a server failure. After the unbind the starting state was back |
+| 6b | the test build `v0.2.0-dev.108` put in the place of the installed app (the old one kept aside), the service updated by a person through "Update Service" | the fallback is listed with source `fallback` and not imported; 335 files (the 334 and the reverse zone of tailmix's own pool); device names of both tailnets, their reverse lookups (eight of eight gave the device's own name), ordinary names and the web answered; the device call answered for both connections; no warning, no reconcile error. The menu was read as text: the device list and the item, off and clickable on the connection with the fallback |
+| 6b, awake | six minutes, 72 samples | no failure; the zone files were not written again |
+| 6b, sleep and another network | the lid closed for 35 minutes; on waking the Mac had no network for three minutes (its Wi-Fi password had changed and was typed in) | without a network every name failed at once, tailnet names too; with the network there everything answered again by itself, the configuration intact |
+| H2 | at that moment the 335 files were written three times within twelve seconds | no failed lookup, the slowest answer 28 ms. One measurement; H2 and H5 stay unbuilt |
+
+Not tried: a click on the item or on a device's entries, the look of the menu (read as text only), an override
+from a real tailnet, a name only the local network knows.
+
+**Found on the way, not part of this plan:** the service sets no device name, so Tailscale takes the system's
+host name at the service's start. On this Mac the system has no fixed one; at the restart for 6b the Mac's name in
+both tailnets changed and the old one stopped resolving (`docs/fork.md` › "Known limits").
 
 ## What the review changed
 
