@@ -87,15 +87,21 @@ peer a local address from `100.127.0.0/16` and rewrites packets; the tailnet's D
 
 - **A peer is reached by its tailnet DNS name, not by its tailnet address.** Configuration on the Mac that names a
   `100.64.x` address stops working under tailmix. Addresses behind a subnet router are not rewritten.
-- **Which names tailmix answers depends on the tailnets.** By design it is asked only for the names of its tailnets
-  and for the domains they send to it (`dns/service_darwin.go`; read in the code, not seen on a Mac). When a
-  connection whose names are in use brings a default resolver — "global nameservers" in the tailnet's settings —
-  tailmix has a route for every name (`.` in `tailmix dns routes list`), its resolver (`100.127.0.53`) is the
-  Mac's first DNS server and **every lookup goes through it**: tailnet names are answered locally, routed domains
-  are forwarded into their tailnet, everything else goes to the tailnet's resolvers; the network's own DNS server
-  comes second. Seen 2026-12-01 on a Mac with such a connection: an ordinary name took 15 ms through tailmix, 8 ms
-  from the router. A tailmix that cannot answer then takes every name on the Mac with it; that is what the safety
-  check guards. The Tailscale app does the same with such a tailnet.
+- **Which names tailmix answers is set by each tailnet's login server**, in three kinds of settings: the tailnet's
+  own names (its MagicDNS suffix), routed zones (split DNS: a domain and the resolver inside the tailnet that
+  answers it, and the reverse-lookup zones of the tailnet's addresses), and resolvers for every other name — as an
+  order ("override local DNS") or only as a fallback for a device that has none. With a connection's names in
+  use, tailmix takes the first two and is then asked for those zones only (`dns/service_darwin.go`; read in the
+  code, not seen on a Mac).
+- **A fallback is taken as an order — every lookup then goes through tailmix.** `profile/tsnetengine.go` makes a
+  route for every name (`.` in `tailmix dns routes list`, source `default`) from the override resolvers and, when
+  there are none, from the fallback resolvers. With that route tailmix's resolver (`100.127.0.53`) is the Mac's
+  first DNS server: tailnet names are answered locally, routed zones are asked inside their tailnet, every other
+  name goes to the tailnet's resolvers; the network's own DNS server comes second. Tailscale's own client leaves
+  other names with the system in that case (`tailscale dns status`: "no resolvers configured, system default will
+  be used"). Seen 2026-12-02 on a Mac whose one connection has only fallback resolvers: an ordinary name took
+  15 ms through tailmix, 8 ms from the router. A tailmix that cannot answer then takes every name on the Mac with
+  it; that is what the safety check guards. Not changed yet — see "Known limits".
 - The same route offered by two tailnets is used by neither until one is pinned (`tailmix routes bind`).
 - On and off is kept across a restart of the Mac. `pkill -f tailscaled` does not stop the service (its name is
   `tailmixd`); the way to stop it is the switch in the app's header or `sudo tailmix down`.
@@ -373,6 +379,9 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
 - Release builds run on one Mac, by hand; nothing builds on GitHub. The certificate's key exists on that Mac only.
 - There is no app for Windows or Linux.
 - `scripts/install_test.sh` fails on macOS (it expects Linux paths).
+- A tailnet's fallback resolvers become the resolver for every name on the Mac ("How one Mac is in several
+  tailnets"). What a fix would do: make the route for every name only from an override, or make it a choice per
+  connection, so that a tailnet is asked for its own zones and nothing else.
 - GitHub shows the default branch, `main`: the fork's front page is upstream's README without the app. The main
   README on `app` says at its top what the fork adds; below that it is upstream's and describes the command line
   and upstream's installer, which installs upstream's release without the app.
