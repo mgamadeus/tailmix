@@ -21,6 +21,9 @@ and managing connections all happen in the app; none of it needs a terminal.
 5. **A password once.** Installing and updating the service ask for the Mac's
    password. Everything else is done by the user who set tailmix up (the
    *operator*), without one.
+6. **An option that cannot be used stays in the menu and says why.** It is
+   greyed out, with the reason in the grey line below it — a tailnet without
+   an exit node says so instead of hiding the option.
 
 ## The menu
 
@@ -34,9 +37,18 @@ and managing connections all happen in the app; none of it needs a terminal.
 - A connection's own menu (point at the row, or press Return on it): who is
   signed in where, this Mac's name and address in that tailnet, the number of
   devices, **Use This Tailnet’s Routes**, **Use This Tailnet’s Names**,
-  **Sign In Again…**, **Sign Out…**, **Rename…**, **Remove…**, and the
-  location actions of a profile that uses location. **Turn On / Turn Off**
-  is there again for the keyboard.
+  **Send All Traffic Through This Tailnet**, **Sign In Again…**,
+  **Sign Out…**, **Rename…**, **Remove…**, and the location actions of a
+  profile that uses location. **Turn On / Turn Off** is there again for the
+  keyboard.
+- **Send All Traffic Through This Tailnet** is the exit node, per connection:
+  a click sends everything through the tailnet's exit node, a second click
+  stops that. The grey line below says where the traffic goes. A tailnet with
+  several exit nodes opens the choice, with **Off** first. When another
+  connection has it, the line names that connection, and a click moves it
+  here — only one connection can carry all traffic. A tailnet without an exit
+  node keeps the item, greyed out: `This tailnet has no exit node, so this is
+  not available`.
 - **Add Connection…** opens one window: *Tailscale* or *My own server* (the
   address of a Headscale or other login server), and a name that is filled in
   from the server. The server has to answer as a login server before anything
@@ -44,7 +56,9 @@ and managing connections all happen in the app; none of it needs a terminal.
   and closes by itself when the connection is on. Cancelling takes the
   unfinished connection away again.
 - **Exit Node**, grouped by profile and, for nodes that report a location, by
-  country and city; **None** turns it off, **Last used** back on.
+  country and city; **None** turns it off, **Last used** back on. The row is
+  there once a connection offers an exit node; it shows the same choice as
+  the items in the connections' menus, in one place.
 - **Settings…** is a window: open at login, one badge per connection in the
   menu bar instead of the single icon, sign-in notifications, the safety
   check, the state of the service, and who manages connections.

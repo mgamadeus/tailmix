@@ -319,6 +319,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     text = "[\(type(of: view))] \(view.accessibilityLabel() ?? "")"
                 } else {
                     text = item.title + (item.state == .on ? "  (checked)" : "") + (item.isEnabled ? "" : "  (disabled)")
+                    if #available(macOS 14.4, *), let subtitle = item.subtitle, !subtitle.isEmpty {
+                        text += "  — \(subtitle)"
+                    }
                 }
                 if item.submenu != nil { text += "  >" }
                 return [indent + text] + (item.submenu.map { describe($0, indent: indent + "      ") } ?? [])
@@ -806,6 +809,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         submenu.addItem(routes)
         submenu.addItem(names)
+        allTrafficItems(row, canChange: canChange).forEach(submenu.addItem)
 
         if row.isTailscale {
             submenu.addItem(.separator())
@@ -816,6 +820,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         submenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name, enabled: canChange))
         submenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name, enabled: canChange))
         return submenu
+    }
+
+    /// "Send All Traffic Through This Tailnet": the exit node, offered where
+    /// a person looks for it. Always there — a tailnet without an exit node
+    /// says so in the grey line instead of hiding the option.
+    private func allTrafficItems(_ row: ProfileRow, canChange: Bool) -> [NSMenuItem] {
+        let state = row.allTraffic
+        let item = actionItem("Send All Traffic Through This Tailnet", #selector(toggleAllTraffic(_:)), row.name,
+                              enabled: canChange && state.isEnabled)
+        item.state = state.isOn ? .on : .off
+        item.toolTip = state.detail
+        if let group = state.choice {
+            // Several exit nodes: the item opens the choice, with "Off" first.
+            item.action = nil
+            let choice = NSMenu()
+            choice.delegate = self
+            choice.autoenablesItems = false
+            let off = NSMenuItem(title: "Off", action: #selector(clearExitNode), keyEquivalent: "")
+            off.target = self
+            off.state = state.isOn ? .off : .on
+            off.isEnabled = state.isOn && canChange && !busy
+            choice.addItem(off)
+            choice.addItem(.separator())
+            addExitNodeChoices(group, to: choice)
+            item.submenu = choice
+        }
+        if #available(macOS 14.4, *) {
+            item.subtitle = state.detail
+            return [item]
+        }
+        return state.detail.isEmpty ? [item] : [item, disabledItem(state.detail, indent: 1)]
+    }
+
+    /// One tailnet's exit nodes: those without a place first, then a
+    /// submenu per country.
+    private func addExitNodeChoices(_ group: ExitNodeProfileGroup, to submenu: NSMenu) {
+        for node in group.nodes {
+            submenu.addItem(exitNodeItem(node))
+        }
+        for country in group.countries {
+            let countryItem = NSMenuItem(title: country.name, action: nil, keyEquivalent: "")
+            countryItem.state = country.containsSelection ? .mixed : .off
+            let cities = NSMenu()
+            cities.delegate = self
+            cities.autoenablesItems = false
+            for node in country.nodes {
+                cities.addItem(exitNodeItem(node))
+            }
+            countryItem.submenu = cities
+            submenu.addItem(countryItem)
+        }
     }
 
     /// A line of a connection's menu that says something: "This Mac" in the
@@ -906,21 +961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         for group in section.groups {
             submenu.addItem(.separator())
             submenu.addItem(sectionHeader(group.profileName))
-            for node in group.nodes {
-                submenu.addItem(exitNodeItem(node))
-            }
-            for country in group.countries {
-                let countryItem = NSMenuItem(title: country.name, action: nil, keyEquivalent: "")
-                countryItem.state = country.containsSelection ? .mixed : .off
-                let cities = NSMenu()
-                cities.delegate = self
-                cities.autoenablesItems = false
-                for node in country.nodes {
-                    cities.addItem(exitNodeItem(node))
-                }
-                countryItem.submenu = cities
-                submenu.addItem(countryItem)
-            }
+            addExitNodeChoices(group, to: submenu)
         }
         row.submenu = submenu
         row.isEnabled = !busy
@@ -1129,6 +1170,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         guard let name = sender.representedObject as? String else { return }
         perform("return \(name) to automatic routes") { client in
             _ = try client.clearLocationOverride(name)
+        }
+    }
+
+    /// Sends all traffic through a connection's one exit node, or stops
+    /// sending it there. Turning it on asks the internet before and after.
+    @objc private func toggleAllTraffic(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              let state = model.profiles.first(where: { $0.name == name })?.allTraffic else { return }
+        if state.isOn {
+            perform("stop sending all traffic through \(name)") { client in
+                try client.clearExitNode()
+            }
+        } else if let target = state.target {
+            perform("send all traffic through \(name)", checksInternet: true) { client in
+                try client.setExitNode(profileName: target.profileName, nodeID: target.nodeID)
+            }
         }
     }
 

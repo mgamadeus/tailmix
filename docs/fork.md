@@ -78,6 +78,8 @@ These decide every change. The app's page tells the same from the user's side ("
 6. **Only the installer's root-owned link `/usr/local/bin/tailmix` is ever run as administrator**, never a
    `tailmix` found in a folder the user can write (Homebrew's, for one).
 7. **The service logs nothing Tailscale would not log** (upstream's rule): no addresses, names or identities.
+8. **An option a tailnet cannot offer stays in the menu**, greyed out, with the reason in the grey line below it
+   (`NSMenuItem.subtitle`; before macOS 14.4 a greyed line of its own). A missing option is never just missing.
 
 ## How one Mac is in several tailnets, and what follows
 
@@ -118,7 +120,7 @@ build needs Xcode), `gh` for releases.
 | To | Run | Note |
 |---|---|---|
 | Check the Go side | `mkdir -p /tmp/t && TMPDIR=/tmp/t make check` | The tests of `cmd/tailmixd` need a short temporary folder on macOS (a Unix socket path has a length limit); with the default one they fail. Run like this on 2026-12-01: tests of 24 packages, `vet`, `staticcheck`, `govulncheck`, `go mod tidy -diff` and the licence check pass; the last step, `install-test`, checks Linux paths and fails on macOS with and without this fork's changes — the run ends with `Installed tailmix v1.2.3.`, `[install-test] Error 1`, `[check] Error 2`. A failure anywhere before that is new |
-| Check the app | `make macos-app-test` | Swift Testing; 112 tests on 2026-12-01 |
+| Check the app | `make macos-app-test` | Swift Testing; 120 tests on 2026-12-02 |
 | Build for this Mac | `scripts/local-build.sh` | `dist/local/app.noindex/tailmix.app`, ad hoc signature: runs on this Mac only and never updates itself. `.noindex` keeps a second tailmix out of Spotlight. The script deletes `dist/local` first, as the release script deletes `dist/release` |
 | See every state of the menu and the windows | `TAILMIX_MENU_PREVIEW=/tmp/p <app>/Contents/MacOS/TailmixMenu` | draws sample states, light and dark, into `/tmp/p-menu.png`, `-windows.png`, `-icon.png`. Look at the pictures after every change of a view |
 | See the real menu without clicking | `TAILMIX_MENU_DESCRIBE=1 <app>/Contents/MacOS/TailmixMenu` | reads the running service once, prints the menu with every submenu and the settings, quits. Changes nothing; a second icon shows in the menu bar for the moment it runs. With `TAILMIX_UPDATE_AVAILABLE=v9.9.9` it prints the menu as if that version had been found |
@@ -380,8 +382,11 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
 - There is no app for Windows or Linux.
 - `scripts/install_test.sh` fails on macOS (it expects Linux paths).
 - An exit node — all traffic through one connection — has not been used from this fork: no tailnet at hand offers
-  one. The service's and the app's tests cover choosing one, its routes and its lookups;
-  [dns-default-route-plan.md](dns-default-route-plan.md) says what is added and how it can be tried.
+  one. The service's and the app's tests cover choosing one, its routes and its lookups, and the item in every
+  connection's menu ("Send All Traffic Through This Tailnet") in each of its states; on a real menu only the
+  greyed-out state has been seen, and that as text (`TAILMIX_MENU_DESCRIBE`), not as a picture.
+  [dns-default-route-plan.md](dns-default-route-plan.md) says how real traffic through one can be tried, and what
+  the DNS change does for it.
 - A tailnet's fallback resolvers become the resolver for every name on the Mac ("How one Mac is in several
   tailnets"). The fix is planned and reviewed, not built: [dns-default-route-plan.md](dns-default-route-plan.md) —
   a fallback is no longer imported, an override still is, and one menu item per connection sets the choice. The

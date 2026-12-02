@@ -171,6 +171,30 @@ public struct ProfileRow: Equatable {
     public var thisMac: String?
     /// The devices the connection sees; nil while it is not running.
     public var deviceCount: Int?
+    /// "Send All Traffic Through This Tailnet" in the connection's menu.
+    public var allTraffic = AllTrafficItem()
+}
+
+/// "Send All Traffic Through This Tailnet": the exit node, seen from one
+/// connection. The item is always in the connection's menu; when it cannot
+/// be used, `detail` says why.
+public struct AllTrafficItem: Equatable {
+    /// All traffic is set to go through this connection.
+    public var isOn = false
+    /// A click, or the choice the item opens, changes something.
+    public var isEnabled = false
+    /// The grey line below the title: where the traffic goes, or why the
+    /// item cannot be used.
+    public var detail = ""
+    /// On, but not carrying traffic.
+    public var isWarning = false
+    /// The exit node a click switches on. nil while the item is on, cannot
+    /// be used, or opens a choice.
+    public var target: ExitNodeRef?
+    /// The tailnet offers more than one exit node: the item opens this choice.
+    public var choice: ExitNodeProfileGroup?
+
+    public init() {}
 }
 
 /// What a connection's picture says about its state.
@@ -269,9 +293,14 @@ public struct MenuModel: Equatable {
                 profiles: [], exitNode: nil, needsOperator: false, operatorName: nil)
         }
         let paused = snapshot.status.state == "down"
-        let profiles = snapshot.status.profiles.map {
-            profileRow($0, paused: paused, identity: identities[$0.id], signingIn: $0.name == signingIn,
-                       now: now, locale: locale, timeZone: timeZone)
+        let exitNodeGroups = exitNodeSection(snapshot, remembered: nil, paused: paused)?.groups ?? []
+        let profiles = snapshot.status.profiles.map { profile -> ProfileRow in
+            var row = profileRow(profile, paused: paused, identity: identities[profile.id], signingIn: profile.name == signingIn,
+                                 now: now, locale: locale, timeZone: timeZone)
+            row.allTraffic = allTrafficItem(
+                profile, selected: snapshot.exitNodes.selected,
+                group: exitNodeGroups.first { $0.profileName == profile.name }, paused: paused)
+            return row
         }
         let connected = snapshot.status.profiles.filter { $0.runtimeState == "running" }.count
 
@@ -597,6 +626,62 @@ public struct MenuModel: Equatable {
         }
         return ExitNodeSection(
             value: "None", badge: nil, isOn: false, isWarning: false, note: nil, lastUsed: lastUsed, groups: groups)
+    }
+
+    /// What "Send All Traffic Through This Tailnet" shows for one connection.
+    /// group holds the exit nodes the connection's tailnet offers right now.
+    static func allTrafficItem(_ profile: Profile, selected: SelectedExitNode?, group: ExitNodeProfileGroup?,
+                               paused: Bool) -> AllTrafficItem {
+        var item = AllTrafficItem()
+        let nodes = (group?.nodes ?? []) + (group?.countries.flatMap(\.nodes) ?? [])
+        let holdsIt = selected.map {
+            $0.profileID.isEmpty || profile.id.isEmpty ? $0.profileName == profile.name : $0.profileID == profile.id
+        } ?? false
+        if let selected, holdsIt {
+            let host = shortName(selected.dnsName, fallback: selected.nodeID)
+            item.isOn = true
+            item.isEnabled = !paused
+            item.isWarning = selected.state != "installed"
+            if selected.state == "installed" {
+                item.detail = "All traffic leaves through \(host)"
+            } else {
+                switch selected.reason {
+                case "profile_unavailable": item.detail = "Waiting for this connection to connect"
+                case "exit_node_unavailable": item.detail = "\(host) is not offering an exit node right now"
+                case "exit_node_not_applied": item.detail = "Applying…"
+                default: item.detail = "Waiting"
+                }
+            }
+            if nodes.count > 1 { item.choice = group }
+            return item
+        }
+        if paused {
+            item.detail = "Turn on tailmix to use this"
+            return item
+        }
+        guard profile.runtimeState == "running" else {
+            item.detail = profile.enabled ? "Available once this connection is connected" : "Turn this connection on to use this"
+            return item
+        }
+        guard let first = nodes.first else {
+            item.detail = "This tailnet has no exit node, so this is not available"
+            return item
+        }
+        let moves = selected.map { "Now through \($0.profileName) — choosing this moves it here" }
+        if nodes.count > 1 {
+            item.isEnabled = true
+            item.choice = group
+            item.detail = moves ?? "Choose one of \(nodes.count) exit nodes"
+            return item
+        }
+        guard first.isOnline else {
+            item.detail = "\(first.title), this tailnet’s exit node, is offline"
+            return item
+        }
+        item.isEnabled = true
+        item.target = first.ref
+        item.detail = moves ?? "Through \(first.title), this tailnet’s exit node"
+        return item
     }
 
     /// The first DNS label, which is the machine name within its tailnet.

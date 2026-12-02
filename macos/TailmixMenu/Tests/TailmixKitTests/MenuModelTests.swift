@@ -127,6 +127,112 @@ import Testing
         #expect(section.groups[1].nodes[0].ref == ExitNodeRef(profileName: "work", nodeID: "n3", label: "relay"))
     }
 
+    // "Send All Traffic Through This Tailnet", one item per connection.
+
+    private func allTraffic(_ profiles: [Profile], _ nodes: ExitNodes = ExitNodes(), state: String = "up") -> [AllTrafficItem] {
+        MenuModel.build(snapshot: snapshot(state: state, profiles: profiles, exitNodes: nodes), error: nil,
+                        currentUID: "501", remembered: nil).profiles.map(\.allTraffic)
+    }
+
+    private let gateway = AvailableExitNode(profileID: "p1", profileName: "home", nodeID: "n1", dnsName: "gateway.home.ts.net.")
+    private let workOn = Profile(id: "p2", name: "work", enabled: true, runtimeState: "running")
+
+    @Test func testAllTrafficSaysWhenTheTailnetHasNoExitNode() {
+        let item = allTraffic([home])[0]
+        #expect(!item.isOn)
+        #expect(!item.isEnabled)
+        #expect(item.detail == "This tailnet has no exit node, so this is not available")
+        #expect(item.target == nil)
+        #expect(item.choice == nil)
+    }
+
+    @Test func testAllTrafficWithOneExitNodeIsASwitch() {
+        let item = allTraffic([home], ExitNodes(available: [gateway]))[0]
+        #expect(!item.isOn)
+        #expect(item.isEnabled)
+        #expect(item.target == ExitNodeRef(profileName: "home", nodeID: "n1", label: "gateway"))
+        #expect(item.detail == "Through gateway, this tailnet’s exit node")
+        #expect(item.choice == nil)
+    }
+
+    @Test func testAllTrafficThatIsOnCanBeTurnedOff() {
+        let nodes = ExitNodes(
+            selected: SelectedExitNode(profileID: "p1", profileName: "home", nodeID: "n1", dnsName: "gateway.home.ts.net."),
+            available: [gateway])
+        let item = allTraffic([home], nodes)[0]
+        #expect(item.isOn)
+        #expect(item.isEnabled)
+        #expect(!item.isWarning)
+        #expect(item.target == nil)
+        #expect(item.detail == "All traffic leaves through gateway")
+    }
+
+    @Test func testAllTrafficHeldByAnotherConnectionCanBeMoved() {
+        let nodes = ExitNodes(
+            selected: SelectedExitNode(profileID: "p2", profileName: "work", nodeID: "n3", dnsName: "relay.work.ts.net."),
+            available: [gateway, AvailableExitNode(profileID: "p2", profileName: "work", nodeID: "n3", dnsName: "relay.work.ts.net.")])
+        let items = allTraffic([home, workOn], nodes)
+        #expect(!items[0].isOn)
+        #expect(items[0].isEnabled)
+        #expect(items[0].target?.nodeID == "n1")
+        #expect(items[0].detail == "Now through work — choosing this moves it here")
+        #expect(items[1].isOn)
+        #expect(items[1].detail == "All traffic leaves through relay")
+    }
+
+    @Test func testAllTrafficWithSeveralExitNodesOpensAChoice() throws {
+        let berlin = AvailableExitNode(profileID: "p1", profileName: "home", nodeID: "m1", dnsName: "de-ber-wg-001.mullvad.ts.net.",
+                                       location: ExitNodeLocation(country: "Germany", city: "Berlin"))
+        let off = allTraffic([home], ExitNodes(available: [gateway, berlin]))[0]
+        #expect(off.isEnabled)
+        #expect(off.target == nil)
+        #expect(off.detail == "Choose one of 2 exit nodes")
+        let choice = try #require(off.choice)
+        #expect(choice.nodes.map(\.title) == ["gateway"])
+        #expect(choice.countries.map(\.name) == ["Germany"])
+
+        let selected = SelectedExitNode(profileID: "p1", profileName: "home", nodeID: "m1", dnsName: "de-ber-wg-001.mullvad.ts.net.")
+        let on = allTraffic([home], ExitNodes(selected: selected, available: [gateway, berlin]))[0]
+        #expect(on.isOn)
+        #expect(on.choice != nil)
+        #expect(on.detail == "All traffic leaves through de-ber-wg-001")
+    }
+
+    @Test func testAllTrafficNeedsARunningConnection() {
+        let connecting = Profile(id: "p3", name: "lab", enabled: true, runtimeState: "starting")
+        let items = allTraffic([work, connecting], ExitNodes(available: [gateway]))
+        #expect(!items[0].isEnabled)
+        #expect(items[0].detail == "Turn this connection on to use this")
+        #expect(!items[1].isEnabled)
+        #expect(items[1].detail == "Available once this connection is connected")
+
+        let paused = allTraffic([home], ExitNodes(available: [gateway]), state: "down")[0]
+        #expect(!paused.isEnabled)
+        #expect(paused.detail == "Turn on tailmix to use this")
+    }
+
+    @Test func testAllTrafficWaitingForItsConnectionCanStillBeTurnedOff() {
+        let nodes = ExitNodes(selected: SelectedExitNode(profileID: "p2", profileName: "work", nodeID: "n3", dnsName: "",
+                                                         state: "waiting", reason: "profile_unavailable"))
+        let items = allTraffic([home, work], nodes)
+        #expect(items[1].isOn)
+        #expect(items[1].isEnabled)
+        #expect(items[1].isWarning)
+        #expect(items[1].detail == "Waiting for this connection to connect")
+        // The other connection has no exit node of its own, and says so.
+        #expect(!items[0].isEnabled)
+        #expect(items[0].detail == "This tailnet has no exit node, so this is not available")
+    }
+
+    @Test func testAllTrafficWithItsOnlyExitNodeOffline() {
+        var offline = gateway
+        offline.online = false
+        let item = allTraffic([home], ExitNodes(available: [offline]))[0]
+        #expect(!item.isEnabled)
+        #expect(item.target == nil)
+        #expect(item.detail == "gateway, this tailnet’s exit node, is offline")
+    }
+
     @Test func testSelectedExitNodeWaiting() {
         let nodes = ExitNodes(selected: SelectedExitNode(profileID: "p2", profileName: "work", nodeID: "n3", dnsName: "", state: "waiting", reason: "profile_unavailable"))
         let model = MenuModel.build(snapshot: snapshot(profiles: [home, work], exitNodes: nodes), error: nil, currentUID: "501", remembered: nil)

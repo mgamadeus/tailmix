@@ -99,7 +99,7 @@ network's own DNS answers other names" (the wording is the owner's to settle).
 
 | What the service reports for the connection | The item |
 |---|---|
-| no `.` route offered (also every WireGuard connection) | not shown |
+| no `.` route offered (also every WireGuard connection) | there, greyed out, with the line "This tailnet names no DNS servers for other names, so this is not available" — the rule of the exit-node item (below), applied here |
 | a fallback, no binding | off; a click binds `.` to the connection |
 | `.` bound to this connection | on; a click removes the binding |
 | an override, in use | on, not clickable, with the line "set by this tailnet's admin" |
@@ -108,9 +108,9 @@ network's own DNS answers other names" (the wording is the owner's to settle).
 
 The checkmark shows the choice, the line below shows what is in effect — so a choice that is not in effect can
 still be seen and undone. Switching it, in either direction, runs through the app's safety check
-(`perform(checksInternet: true)`; the names item checks only when switched on). The item appears only with a
-service that reports the source `fallback`; with an older service the app cannot tell an order from a fallback and
-shows nothing (the service's version is known to the app).
+(`perform(checksInternet: true)`; the names item checks only when switched on). With a service that does not
+report the source `fallback` yet, the app cannot tell an order from a fallback: the item is greyed out with the
+line "Update the service to use this" (the service's version is known to the app).
 
 "Add Connection" stays as it is. **"Remove Connection" removes the connection's `.` binding first:** the service
 keeps a binding of a removed connection — it would hold the place, and come back to life with a connection added
@@ -127,7 +127,7 @@ connection" — for a stay in a country where that is wanted.
 | What that is | an exit node: a device in the tailnet through which the Mac's traffic leaves into the internet. The service, the command line (`tailmix exit-node`) and the app (the row "Exit Node") have it; one exit node for the whole Mac, chosen by hand |
 | What it needs | a device in that tailnet that offers itself as an exit node, approved by the tailnet's policy. A connection alone leads nowhere. On the Mac above neither tailnet offers one (`tailmix exit-node list`: none, read 2026-12-02), and none is planned there ("Decided") — the function is for a tailnet that has one |
 | Lookups | follow the exit node's connection (the table above). Today another connection's fallback displaces them: by the code they would then be asked from the Mac itself, past the exit node — not tried. The first row of the table above fixes that, so this plan comes before an exit node is relied on |
-| Added to the app | in a connection's menu: "Send All Traffic Through This Tailnet", shown when the connection offers an exit node — a switch when it offers one, a choice when it offers several; the item of every other connection says which one holds it. It uses the call the "Exit Node" row uses; that row stays |
+| In the app (built 2026-12-02) | in every connection's menu: "Send All Traffic Through This Tailnet" — a switch when the tailnet offers one exit node (a second click turns it off), a choice with "Off" first when it offers several; the item of every other connection says which one holds it, and a click moves it. **It is always there:** a tailnet without an exit node shows it greyed out with the line "This tailnet has no exit node, so this is not available" (the owner, 2026-12-02). It uses the call the "Exit Node" row uses; that row stays. Eight tests for its states |
 | How it is checked without one | what exists: the service's tests for choosing one (`TestExitNodePreferenceReconciliationSelectsOnlyOneProfile`), for the routes it installs (`TestTUNPlanInstallsSelectedExitNodeDefaults`) and for its lookups (`TestExitNodeAddsAutomaticEffectiveProfileDNSDefault`), the command line's, and the app's for the list and the remembered choice. New: the rows of "The exit node" above, and the item per connection from sample statuses. The Mac's real traffic through an exit node can be tried only with a tailnet that has one — a throwaway one made of the test login server and a second node that offers itself (step 8); until then it is untried in this fork, and `docs/fork.md` says so |
 | Not known | whether a tailnet connection gets through in a network that hinders such connections (a relay over HTTPS exists for that; not tried) |
 
