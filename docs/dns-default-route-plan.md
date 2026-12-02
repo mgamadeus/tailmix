@@ -7,7 +7,8 @@ and the import that skips it, H1, H3, H4, the tests of steps 1–5 and the in-pr
 app's part: the menu item with its tests from sample statuses (step 6 without the preview picture), "Remove…"
 that takes the connection's binding along, and the internet check after "Update Service" ("What was built" at the
 end). Not built: H2, H5, the test service of step 7. **Tried on one Mac on 2026-12-02 — steps 6a and 6b, "What the
-test showed" at the end. Not released.**
+test showed" at the end. **Released as `v0.2.0-dev.110` on 2026-12-02 13:50** (signed, checked by Apple's notary
+service, the download checked from outside, and a copy of the release before replaced by the app's own update code).
 Times are UTC. Tailscale's
 behaviour is read from the version this repository builds against, `tailscale.com v1.104.7`.
 
