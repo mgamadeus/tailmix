@@ -492,6 +492,60 @@ public struct Operator: Equatable, Decodable {
     private enum CodingKeys: String, CodingKey { case uid, username }
 }
 
+/// Another device in a connection's tailnet, as the service lists it (see
+/// controlapi.Device).
+public struct Device: Equatable, Decodable {
+    public var nodeID: String
+    /// The device's full name in its tailnet; empty when it has none.
+    public var dnsName: String
+    /// The first label of that name, or the node's id.
+    public var name: String
+    /// The addresses this Mac reaches the device at, IPv4 first. They are
+    /// the ones tailmix gives it here, not its addresses inside the tailnet.
+    /// Empty while it has none yet.
+    public var addresses: [String]
+    public var online: Bool
+    /// The device offers itself as an exit node.
+    public var exitNodeOption: Bool
+
+    public init(nodeID: String = "", dnsName: String = "", name: String, addresses: [String] = [],
+                online: Bool = true, exitNodeOption: Bool = false) {
+        self.nodeID = nodeID
+        self.dnsName = dnsName
+        self.name = name
+        self.addresses = addresses
+        self.online = online
+        self.exitNodeOption = exitNodeOption
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        nodeID = try c.decodeIfPresent(String.self, forKey: .nodeID) ?? ""
+        dnsName = try c.decodeIfPresent(String.self, forKey: .dnsName) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        addresses = try c.decodeIfPresent([String].self, forKey: .addresses) ?? []
+        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
+        exitNodeOption = try c.decodeIfPresent(Bool.self, forKey: .exitNodeOption) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case dnsName, name, addresses, online, exitNodeOption
+        case nodeID = "nodeId"
+    }
+}
+
+/// The answer to "which other devices are in this connection's tailnet".
+struct ProfileDevices: Decodable {
+    var devices: [Device]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        devices = try c.decodeIfPresent([Device].self, forKey: .devices) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case devices }
+}
+
 struct SetExitNodeRequest: Encodable {
     var profileName: String
     var peer: String

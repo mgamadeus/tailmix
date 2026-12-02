@@ -21,6 +21,12 @@ private final class RoutesOverrideBox: NSObject {
     }
 }
 
+/// A connection's own menu. Opening it asks the service for the connection's
+/// devices.
+private final class ConnectionMenu: NSMenu {
+    var connection = ""
+}
+
 /// Draws the menu bar icon: one rounded badge per profile.
 private enum BadgeIcon {
     // Tall enough to centre the badge with room for the routes bar below it.
@@ -240,6 +246,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var exitNodeRow: (item: NSMenuItem, value: String, badge: String?, color: NSColor)?
     private var snapshot: Snapshot?
     private var lastError: Error?
+    /// The other devices of each connection that is on, as last read. They
+    /// are asked for when the connection's menu opens, not with the status.
+    private var deviceLists: [String: DeviceList] = [:]
+    /// Connections whose devices are being read right now.
+    private var deviceReadings: Set<String> = []
+    /// Each connection's "Devices" row in the menu as it is built, and
+    /// before macOS 14.4 the line below it. An answer fills them in place:
+    /// rebuilding the menu would close the submenu they sit in.
+    private var devicesRows: [String: (row: NSMenuItem, reason: NSMenuItem?)] = [:]
     private var model = MenuModel.build(snapshot: nil, error: nil, currentUID: "", remembered: nil)
     private let currentUID = String(getuid())
     private let avatars = AvatarStore()
@@ -309,6 +324,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.showsStateColumn = false
         installedServiceVersion = readInstalledServiceVersion()
         refreshNow()
+        // The devices are read when a connection's menu opens; none opens here.
+        let client = readClient
+        for row in model.profiles where row.deviceCount != nil {
+            deviceLists[row.name] = DeviceList(answer: Result { try client.devices(of: row.name) }, known: nil)
+        }
         rebuildMenu()
         func describe(_ menu: NSMenu, indent: String) -> [String] {
             menu.items.flatMap { item -> [String] in
@@ -508,6 +528,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let next = MenuModel.build(snapshot: snapshot, error: lastError, currentUID: currentUID, remembered: rememberedExitNode,
                                    identities: identities, signingIn: pendingSignIn?.name)
         updateIcon(next)
+        // A list belongs to a connection that is on: after it was off,
+        // renamed or removed, the list is read again.
+        deviceLists = deviceLists.filter { name, _ in next.profiles.contains { $0.name == name && $0.deviceCount != nil } }
         if next != model || menu.items.isEmpty {
             model = next
             // Rebuilding would close the submenu being browsed; wait for it.
@@ -530,6 +553,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === self.menu else {
             openSubmenus += 1
+            if let connection = (menu as? ConnectionMenu)?.connection { readDevices(of: connection) }
             return
         }
         menuIsOpen = true
@@ -617,6 +641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private func rebuildMenu() {
         menu.removeAllItems()
         exitNodeRow = nil
+        devicesRows = [:]
         let header = NSMenuItem()
         header.view = MenuHeaderView(
             title: model.header.title, status: busy ? "Working…" : model.header.status,
@@ -766,7 +791,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// A connection's own menu: who is signed in, what it reaches, and
     /// everything that can be done with it.
     private func connectionMenu(_ row: ProfileRow) -> NSMenu {
-        let submenu = NSMenu()
+        let submenu = ConnectionMenu()
+        submenu.connection = row.name
         submenu.delegate = self
         submenu.autoenablesItems = false
         let head = NSMenuItem()
@@ -784,7 +810,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         submenu.addItem(actionItem(row.isOn ? "Turn Off" : "Turn On", #selector(toggleProfileItem(_:)), row.name, enabled: canChange))
         var facts: [NSMenuItem] = []
         if let thisMac = row.thisMac { facts.append(infoItem("This Mac", thisMac)) }
-        if let count = row.deviceCount { facts.append(infoItem("Devices", String(count))) }
+        if let count = row.deviceCount { facts += devicesItems(row, count: count) }
         if let location = row.location { facts.append(infoItem("Routes by location", location.summary)) }
         if let message = row.errorMessage {
             let error = infoItem("Problem", Self.truncated(message, limit: 70), valueColor: .systemOrange)
@@ -821,6 +847,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         submenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name, enabled: canChange))
         submenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name, enabled: canChange))
         return submenu
+    }
+
+    /// "Devices": how many other devices the tailnet has and, as a submenu,
+    /// the devices. The submenu shows what was read last; the service is
+    /// asked again each time this connection's menu opens.
+    private func devicesItems(_ row: ProfileRow, count: Int) -> [NSMenuItem] {
+        let item = NSMenuItem(title: "Devices", action: nil, keyEquivalent: "")
+        var reason: NSMenuItem?
+        if #unavailable(macOS 14.4) { reason = disabledItem("", indent: 1) }
+        devicesRows[row.name] = (item, reason)
+        fill((item, reason), with: DevicesItem(count: count, list: deviceLists[row.name] ?? .loading))
+        return [item] + (reason.map { [$0] } ?? [])
+    }
+
+    private func fill(_ rows: (row: NSMenuItem, reason: NSMenuItem?), with devices: DevicesItem) {
+        let item = rows.row
+        let font = NSFont.menuFont(ofSize: 0)
+        let title = NSMutableAttributedString(string: "Devices", attributes: [.font: font])
+        title.append(NSAttributedString(string: "   \(devices.count)", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+        item.title = "Devices: \(devices.count)"
+        item.attributedTitle = title
+        // Looking is not a change: the row stays usable while tailmix is
+        // off or an action runs.
+        item.isEnabled = devices.isEnabled
+        if #available(macOS 14.4, *) { item.subtitle = devices.detail.isEmpty ? nil : devices.detail }
+        rows.reason?.title = devices.detail
+        rows.reason?.isHidden = devices.detail.isEmpty
+        guard devices.isEnabled else {
+            item.submenu = nil
+            return
+        }
+        let submenu = item.submenu ?? NSMenu()
+        if item.submenu == nil {
+            submenu.delegate = self
+            submenu.autoenablesItems = false
+            submenu.showsStateColumn = false
+            item.submenu = submenu
+        }
+        submenu.removeAllItems()
+        devices.devices.forEach { submenu.addItem(deviceItem($0)) }
+        if let note = devices.note { submenu.addItem(disabledItem(note)) }
+    }
+
+    /// One device: its short name over its address and whether it is
+    /// online; its submenu copies the full name or the address.
+    private func deviceItem(_ device: DeviceLine) -> NSMenuItem {
+        let item = NSMenuItem(title: device.title, action: nil, keyEquivalent: "")
+        if #available(macOS 14.4, *) {
+            item.subtitle = device.detail
+        } else {
+            // No grey line below there: the same words follow the name.
+            let font = NSFont.menuFont(ofSize: 0)
+            let title = NSMutableAttributedString(string: device.title, attributes: [.font: font])
+            title.append(NSAttributedString(string: "   " + device.detail, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+            item.attributedTitle = title
+        }
+        let copy = NSMenu()
+        copy.delegate = self
+        copy.autoenablesItems = false
+        copy.showsStateColumn = false
+        copyItems(DeviceLine.copyNameTitle, device.fullName, detail: device.fullName).forEach(copy.addItem)
+        copyItems(DeviceLine.copyAddressTitle, device.address, detail: device.copyAddressDetail).forEach(copy.addItem)
+        item.submenu = copy
+        return item
+    }
+
+    /// "Copy …" with what it copies in the grey line; with nothing to copy
+    /// it is greyed out and the line says why.
+    private func copyItems(_ title: String, _ text: String?, detail: String) -> [NSMenuItem] {
+        let item = NSMenuItem(title: title, action: #selector(copyText(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = text
+        item.isEnabled = text != nil
+        if #available(macOS 14.4, *) {
+            item.subtitle = detail
+            return [item]
+        }
+        item.toolTip = detail
+        return text == nil ? [item, disabledItem(detail, indent: 1)] : [item]
+    }
+
+    @objc private func copyText(_ sender: NSMenuItem) {
+        guard let text = sender.representedObject as? String, !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Asks the service for a connection's devices off the main thread. The
+    /// menu shows what it has and takes the answer when it comes, so a slow
+    /// service never holds the menu.
+    private func readDevices(of name: String) {
+        guard model.profiles.contains(where: { $0.name == name && $0.deviceCount != nil }),
+              deviceReadings.insert(name).inserted else { return }
+        let client = readClient
+        DispatchQueue.global(qos: .userInitiated).async {
+            let answer = Result { try client.devices(of: name) }
+            DispatchQueue.main.async {
+                self.deviceReadings.remove(name)
+                let next = DeviceList(answer: answer, known: self.deviceLists[name])
+                guard next != self.deviceLists[name] else { return }
+                self.deviceLists[name] = next
+                guard let rows = self.devicesRows[name],
+                      let count = self.model.profiles.first(where: { $0.name == name })?.deviceCount else { return }
+                self.fill(rows, with: DevicesItem(count: count, list: next))
+            }
+        }
     }
 
     /// "Look Up Everything Through This Tailnet": this connection's DNS

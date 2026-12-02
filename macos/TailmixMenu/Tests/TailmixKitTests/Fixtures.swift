@@ -23,6 +23,10 @@ enum Fixtures {
     // What "GET /v1/version" answers (version.Meta).
     static let version = #"{"short":"v0.2.0-dev.96","long":"v0.2.0-dev.96-t0123456789","gitCommit":"0123456789abcdef0123456789abcdef01234567","tailscaleVersion":"v1.104.7"}"#
 
+    // What "GET /v1/profiles/by-name/{name}/devices" answers: the body
+    // TestHandlerListsProfileDevices in controlapi/server_test.go expects.
+    static let devices = #"{"profileId":"p_work","profileName":"my work","devices":[{"nodeId":"n1","dnsName":"build.work.example","name":"build","addresses":["100.127.0.2","fd6d:6e65:7400::2"],"addressState":"assigned","online":true,"exitNodeOption":false},{"nodeId":"n2","dnsName":"gateway.work.example","name":"gateway","addressState":"waiting","online":false,"exitNodeOption":true}]}"#
+
     static let operatorInfo = #"{"uid":"501","username":"alice"}"#
 
     static let permissionDenied = #"{"code":"permission_denied","message":"tailmix management commands require root"}"#

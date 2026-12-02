@@ -48,6 +48,19 @@ public struct ControlClient: Sendable {
         return version.short
     }
 
+    /// The other devices in a connection's tailnet, sorted by name. nil from
+    /// a service that is older than this call. That is read from its answer
+    /// (it knows no such path, or says it cannot do this), not from its
+    /// version. An unknown connection is an error, not nil.
+    public func devices(of name: String) throws -> [Device]? {
+        do {
+            let answer: ProfileDevices = try request("GET", Self.profilePath(name) + "/devices")
+            return answer.devices
+        } catch let error as APIError where error.code == "http_404" || error.code == "unsupported" {
+            return nil
+        }
+    }
+
     public func snapshot() throws -> Snapshot {
         let status = try status()
         let exitNodes = try exitNodes()

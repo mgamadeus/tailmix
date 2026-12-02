@@ -57,7 +57,7 @@ Upstream `main` was at `ff9e8e3` (`v0.1.22`) when the fork was made, 2026-12-01,
 |---|---|
 | `jovobe/menu-bar-app` | an *operator*: one non-root user who may change tailmix without a password; the first menu bar app |
 | `ryansch/location-aware-routes` | routes of a profile switched by network location (opt-in per profile; not used by this fork's app flow), key expiry and sign-in in the API, notifications, a redesigned menu, reaction to network changes, the icon |
-| This fork, service | the operator manages connections (add with login server and "use routes and names" in one request, rename, remove, restart, sign in, sign out, routes and DNS acceptance, on and off); root-only stay the operator itself, updates, WireGuard profiles, search domains, replacing all routes, a profile's state directory. The service does not start beside another connected Tailscale client (`other_client_connected`, override `?force=1`) and turns itself off when one connects (`offReason: other_client`, checked every three seconds). Status reports account, picture and login server per connection. The launchd job starts it with `-auto-update=false` |
+| This fork, service | the operator manages connections (add with login server and "use routes and names" in one request, rename, remove, restart, sign in, sign out, routes and DNS acceptance, on and off); root-only stay the operator itself, updates, WireGuard profiles, search domains, replacing all routes, a profile's state directory. The service does not start beside another connected Tailscale client (`other_client_connected`, override `?force=1`) and turns itself off when one connects (`offReason: other_client`, checked every three seconds). Status reports account, picture and login server per connection. `GET /v1/profiles/by-name/{name}/devices` lists a connection's other devices with the address this Mac reaches each at. The launchd job starts it with `-auto-update=false` |
 | This fork, app | everything in [the app's page](../macos/TailmixMenu/README.md): rows with the state in words and one switch each, a switch for tailmix as a whole, a menu per connection, notices at the top with one button, the Add Connection window, the first-start window, Settings, one icon with four states, the safety check, the built-in service (install, repair, update), the app's own update |
 | This fork, release | `scripts/release-macos.sh`: universal app, Developer ID, hardened runtime, notarised; `scripts/install.sh` and `update/update.go` name this fork's releases, because upstream's carry no app |
 
@@ -88,7 +88,8 @@ one tunnel interface towards macOS. Two tailnets may hand out the same `100.x` a
 peer a local address from `100.127.0.0/16` and rewrites packets; the tailnet's DNS names resolve to these.
 
 - **A peer is reached by its tailnet DNS name, not by its tailnet address.** Configuration on the Mac that names a
-  `100.64.x` address stops working under tailmix. Addresses behind a subnet router are not rewritten.
+  `100.64.x` address stops working under tailmix. Addresses behind a subnet router are not rewritten. The local
+  address of each peer is in the app, under **Devices** in the connection's menu.
 - **Which names tailmix answers is set by each tailnet's login server**, in three kinds of settings: the tailnet's
   own names (its MagicDNS suffix), routed zones (split DNS: a domain and the resolver inside the tailnet that
   answers it, and the reverse-lookup zones of the tailnet's addresses), and resolvers for every other name — as an
@@ -122,7 +123,7 @@ build needs Xcode), `gh` for releases.
 | To | Run | Note |
 |---|---|---|
 | Check the Go side | `mkdir -p /tmp/t && TMPDIR=/tmp/t make check` | The tests of `cmd/tailmixd` need a short temporary folder on macOS (a Unix socket path has a length limit); with the default one they fail. Run like this on 2026-12-01: tests of 24 packages, `vet`, `staticcheck`, `govulncheck`, `go mod tidy -diff` and the licence check pass; the last step, `install-test`, checks Linux paths and fails on macOS with and without this fork's changes — the run ends with `Installed tailmix v1.2.3.`, `[install-test] Error 1`, `[check] Error 2`. A failure anywhere before that is new |
-| Check the app | `make macos-app-test` | Swift Testing; 138 tests on 2026-12-02 |
+| Check the app | `make macos-app-test` | Swift Testing; 148 tests on 2026-12-02 |
 | Build for this Mac | `scripts/local-build.sh` | `dist/local/app.noindex/tailmix.app`, ad hoc signature: runs on this Mac only and never updates itself. `.noindex` keeps a second tailmix out of Spotlight. The script deletes `dist/local` first, as the release script deletes `dist/release` |
 | See every state of the menu and the windows | `TAILMIX_MENU_PREVIEW=/tmp/p <app>/Contents/MacOS/TailmixMenu` | draws sample states, light and dark, into `/tmp/p-menu.png`, `-windows.png`, `-icon.png`. Look at the pictures after every change of a view |
 | See the real menu without clicking | `TAILMIX_MENU_DESCRIBE=1 <app>/Contents/MacOS/TailmixMenu` | reads the running service once, prints the menu with every submenu and the settings, quits. Changes nothing; a second icon shows in the menu bar for the moment it runs. With `TAILMIX_UPDATE_AVAILABLE=v9.9.9` it prints the menu as if that version had been found |

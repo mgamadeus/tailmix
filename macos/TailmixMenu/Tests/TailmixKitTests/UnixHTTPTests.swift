@@ -205,6 +205,56 @@ import Testing
         #expect(server.requests.map(\.method) == ["PATCH", "DELETE"])
     }
 
+    @Test func testReadsAConnectionsDevices() throws {
+        let server = try FakeDaemon { request in
+            switch (request.method, request.path) {
+            case ("GET", "/v1/profiles/by-name/my%20work/devices"): return (200, Fixtures.devices)
+            case ("GET", "/v1/profiles/by-name/empty/devices"): return (200, #"{"profileId":"p2","profileName":"empty","devices":[]}"#)
+            case ("GET", "/v1/profiles/by-name/gone/devices"):
+                return (404, #"{"code":"profile_not_found","message":"profile \"gone\" not found"}"#)
+            default: return (404, "404 page not found\n")
+            }
+        }
+        defer { server.stop() }
+        let client = ControlClient(socketDirectory: server.directory, timeout: 5)
+
+        let devices = try #require(try client.devices(of: "my work"))
+        #expect(devices == [
+            Device(nodeID: "n1", dnsName: "build.work.example", name: "build",
+                   addresses: ["100.127.0.2", "fd6d:6e65:7400::2"], online: true, exitNodeOption: false),
+            // No address yet: the service leaves the list out.
+            Device(nodeID: "n2", dnsName: "gateway.work.example", name: "gateway", addresses: [], online: false, exitNodeOption: true),
+        ])
+        #expect(try client.devices(of: "empty") == [])
+        #expect(server.requests.map { "\($0.method) \($0.path)" } == [
+            "GET /v1/profiles/by-name/my%20work/devices", "GET /v1/profiles/by-name/empty/devices",
+        ])
+        #expect(server.requests.allSatisfy { $0.body.isEmpty })
+
+        // A connection the service does not know is an error, not an old service.
+        let error = try #require(throws: (any Error).self) { try client.devices(of: "gone") }
+        #expect((error as? APIError)?.code == "profile_not_found")
+    }
+
+    @Test func testAnOlderServiceHasNoDevicesToList() throws {
+        // Before the call existed the path is unknown: a plain "not found".
+        let older = try FakeDaemon { _ in (404, "404 page not found\n") }
+        defer { older.stop() }
+        #expect(try ControlClient(socketDirectory: older.directory, timeout: 5).devices(of: "work") == nil)
+
+        // A service that knows the path but cannot do it says so.
+        let unable = try FakeDaemon { _ in
+            (400, #"{"code":"unsupported","message":"this daemon does not list a profile's devices"}"#)
+        }
+        defer { unable.stop() }
+        #expect(try ControlClient(socketDirectory: unable.directory, timeout: 5).devices(of: "work") == nil)
+
+        // Anything else is not a sign of age.
+        let refusing = try FakeDaemon { _ in (403, Fixtures.permissionDenied) }
+        defer { refusing.stop() }
+        #expect(throws: APIError.self) { try ControlClient(socketDirectory: refusing.directory, timeout: 5).devices(of: "work") }
+    }
+
     @Test func testMissingSocketIsTransportError() throws {
         let client = ControlClient(socketDirectory: "/nonexistent-tailmix-dir", timeout: 1)
         let error = try #require(throws: (any Error).self) { try client.status() }

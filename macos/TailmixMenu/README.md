@@ -37,13 +37,25 @@ and managing connections all happen in the app; none of it needs a terminal.
   place of the switch; once the browser is open the row reads `Waiting for
   sign-in in your browser…` with **Open Again**.
 - A connection's own menu (point at the row, or press Return on it): who is
-  signed in where, this Mac's name and address in that tailnet, the number of
+  signed in where, this Mac's name and address in that tailnet, the other
   devices, **Use This Tailnet’s Routes**, **Use This Tailnet’s Names**,
   **Look Up Everything Through This Tailnet**,
   **Send All Traffic Through This Tailnet**, **Sign In Again…**,
   **Sign Out…**, **Rename…**, **Remove…**, and the location actions of a
   profile that uses location. **Turn On / Turn Off** is there again for the
   keyboard.
+- **Devices** says how many other devices the tailnet has and lists them in
+  its submenu: each with its short name and, in the grey line below, the
+  address this Mac reaches it at, `online` or `offline`, and `offers an exit
+  node` where it does. A device's own submenu has **Copy Name** (the full
+  name) and **Copy Address**. Online devices come first, then by name; after
+  50 a last line says how many more there are. The address is the one
+  tailmix gives the device on this Mac, the one its name resolves to here,
+  not its address inside the tailnet; a device that has none yet says `no
+  address yet`. The list is read when the connection's menu opens and shows
+  what was read last until the answer is there. A service that is older
+  than this list leaves the row greyed out: `Update the service to see
+  them`.
 - **Look Up Everything Through This Tailnet** decides who answers the names
   that belong to no tailnet. A tailnet is asked for its own names and for
   the domains its admin routes to it; every other name stays with the DNS
@@ -108,7 +120,8 @@ has expired; clicking the second opens the sign-in page. macOS asks once
 whether to allow these notifications.
 
 It talks to `tailmixd` over its control socket (`/var/run/tailmix/tailmixd.sock`)
-and reads the state every few seconds and each time the menu opens.
+and reads the state every few seconds and each time the menu opens, and a
+connection's devices each time that connection's menu opens.
 
 ## Requirements
 
