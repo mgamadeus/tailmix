@@ -13,6 +13,7 @@ import (
 	tailscaledns "tailscale.com/net/dns"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/tsdial"
+	"tailscale.com/types/dnstype"
 	"tailscale.com/util/eventbus"
 )
 
@@ -28,6 +29,36 @@ func (c resolverIPConfigurator) SetDNS(cfg tailscaledns.OSConfig) error {
 		}
 	}
 	return c.OSConfigurator.SetDNS(cfg)
+}
+
+// GetBaseConfig drops the addresses this service answers on from the host's
+// own configuration. Tailscale's backends only know 100.100.100.100, but the
+// address SetDNS hands the OS is resolverIP; a base configuration that picked
+// it up would make the resolver forward to itself.
+func (c resolverIPConfigurator) GetBaseConfig() (tailscaledns.OSConfig, error) {
+	cfg, err := c.OSConfigurator.GetBaseConfig()
+	if err != nil {
+		return cfg, err
+	}
+	own := func(ip netip.Addr) bool { return ip == c.resolverIP || ip == ServiceIP() }
+	var nameservers []netip.Addr
+	for _, nameserver := range cfg.Nameservers {
+		if !own(nameserver) {
+			nameservers = append(nameservers, nameserver)
+		}
+	}
+	cfg.Nameservers = nameservers
+	var resolvers []*dnstype.Resolver
+	for _, resolver := range cfg.Resolvers {
+		if resolver != nil {
+			if ipp, ok := resolver.IPPort(); ok && own(ipp.Addr()) {
+				continue
+			}
+		}
+		resolvers = append(resolvers, resolver)
+	}
+	cfg.Resolvers = resolvers
+	return cfg, nil
 }
 
 type osService struct {
