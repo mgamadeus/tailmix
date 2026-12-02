@@ -95,15 +95,17 @@ peer a local address from `100.127.0.0/16` and rewrites packets; the tailnet's D
   order ("override local DNS") or only as a fallback for a device that has none. With a connection's names in
   use, tailmix takes the first two and is then asked for those zones only (`dns/service_darwin.go`; read in the
   code, not seen on a Mac).
-- **A fallback is taken as an order — every lookup then goes through tailmix.** `profile/tsnetengine.go` makes a
-  route for every name (`.` in `tailmix dns routes list`, source `default`) from the override resolvers and, when
-  there are none, from the fallback resolvers. With that route tailmix's resolver (`100.127.0.53`) is the Mac's
+- **Up to the released version a fallback is taken as an order — every lookup then goes through tailmix.**
+  `profile/tsnetengine.go` made a route for every name (`.` in `tailmix dns routes list`, source `default`) from
+  the override resolvers and, when there are none, from the fallback resolvers. With that route tailmix's resolver (`100.127.0.53`) is the Mac's
   first DNS server: tailnet names are answered locally, routed zones are asked inside their tailnet, every other
   name goes to the tailnet's resolvers; the network's own DNS server comes second. Tailscale's own client leaves
   other names with the system in that case (`tailscale dns status`: "no resolvers configured, system default will
   be used"). Seen 2026-12-02 on a Mac whose one connection has only fallback resolvers: an ordinary name took
   15 ms through tailmix, 8 ms from the router. A tailmix that cannot answer then takes every name on the Mac with
-  it; that is what the safety check guards. Not changed yet — see "Known limits".
+  it; that is what the safety check guards. **Changed on the branch, not released** (2026-12-02): a fallback now
+  has source `fallback`, is listed and no longer imported; `tailmix dns routes bind --profile <p> .` selects it.
+  See "Known limits".
 - The same route offered by two tailnets is used by neither until one is pinned (`tailmix routes bind`).
 - On and off is kept across a restart of the Mac. `pkill -f tailscaled` does not stop the service (its name is
   `tailmixd`); the way to stop it is the switch in the app's header or `sudo tailmix down`.
@@ -388,8 +390,10 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
   [dns-default-route-plan.md](dns-default-route-plan.md) says how real traffic through one can be tried, and what
   the DNS change does for it.
 - A tailnet's fallback resolvers become the resolver for every name on the Mac ("How one Mac is in several
-  tailnets"). The fix is planned and reviewed, not built: [dns-default-route-plan.md](dns-default-route-plan.md) —
-  a fallback is no longer imported, an override still is, and one menu item per connection sets the choice. The
+  tailnets") in every released version. The fix is planned and reviewed; **its service part is built on the
+  branch, tried on no Mac and not released**, the menu item is not built:
+  [dns-default-route-plan.md](dns-default-route-plan.md) — a fallback is no longer imported, an override still is,
+  and one menu item per connection sets the choice. The
   plan also says how the per-zone mode can be watched on a Mac before any new code runs there, and the way back.
 - GitHub shows the default branch, `main`: the fork's front page is upstream's README without the app. The main
   README on `app` says at its top what the fork adds; below that it is upstream's and describes the command line
