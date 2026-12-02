@@ -38,6 +38,8 @@ type osService struct {
 	bus       *eventbus.Bus
 	closeOnce sync.Once
 	closeErr  error
+	// osWarnings is the OS configurator when it reports warnings, or nil.
+	osWarnings WarningReporter
 }
 
 func StartService(cfg ServiceConfig) (Service, error) {
@@ -66,8 +68,9 @@ func StartService(cfg ServiceConfig) (Service, error) {
 		bus.Close()
 		return nil, fmt.Errorf("create %s DNS configurator: %w", platformGOOS, err)
 	}
+	platformConfigurator := platformOSConfigurator(osConfigurator, cfg.Logf)
 	manager := tailscaledns.NewManager(cfg.Logf, resolverIPConfigurator{
-		OSConfigurator: platformOSConfigurator(osConfigurator),
+		OSConfigurator: platformConfigurator,
 		resolverIP:     cfg.ResolverIP,
 	}, healthTracker, dialer, nil, knobs, platformGOOS, bus)
 	if manager == nil {
@@ -92,13 +95,23 @@ func StartService(cfg ServiceConfig) (Service, error) {
 		bus.Close()
 		return nil, err
 	}
+	osWarnings, _ := platformConfigurator.(WarningReporter)
 	return &osService{
 		packetService: packetService,
 		manager:       manager,
 		dialer:        dialer,
 		netMon:        netMon,
 		bus:           bus,
+		osWarnings:    osWarnings,
 	}, nil
+}
+
+// Warnings implements WarningReporter.
+func (s *osService) Warnings() []string {
+	if s.osWarnings == nil {
+		return nil
+	}
+	return s.osWarnings.Warnings()
 }
 
 func (s *osService) Configure(domains []Domain, records []Record) error {

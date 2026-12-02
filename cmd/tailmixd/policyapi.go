@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/maisem/tailmix/controlapi"
+	tailmixdns "github.com/maisem/tailmix/dns"
 	tailmixprofile "github.com/maisem/tailmix/profile"
 	"github.com/maisem/tailmix/routingpolicy"
 	"github.com/maisem/tailmix/state"
@@ -39,7 +40,7 @@ func (s *supervisor) Status(_ context.Context) (controlapi.Status, error) {
 	}
 	return controlapi.Status{
 		State:         s.daemonStateLocked().State,
-		Warnings:      tailscaleConflictWarnings(ownTUN, s.cfg.Interfaces),
+		Warnings:      append(tailscaleConflictWarnings(ownTUN, s.cfg.Interfaces), s.dnsWarningsLocked()...),
 		OtherClients:  otherTailscaleClients(ownTUN, s.cfg.Interfaces),
 		OffReason:     s.offReason,
 		Profiles:      s.listProfilesLocked(false).Profiles,
@@ -48,6 +49,15 @@ func (s *supervisor) Status(_ context.Context) (controlapi.Status, error) {
 		DNSRoutes:     dnsRoutes,
 		SearchDomains: searchDomains,
 	}, nil
+}
+
+// dnsWarningsLocked returns what the DNS service reports about the OS DNS
+// configuration, such as a routed zone it could not install.
+func (s *supervisor) dnsWarningsLocked() []string {
+	if reporter, ok := s.dnsService.(tailmixdns.WarningReporter); ok {
+		return reporter.Warnings()
+	}
+	return nil
 }
 
 func (s *supervisor) IPRoutes(_ context.Context, available bool) (controlapi.IPRoutes, error) {

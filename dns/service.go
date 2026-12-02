@@ -57,6 +57,12 @@ type Service interface {
 	Close() error
 }
 
+// WarningReporter is implemented by a Service whose OS integration can name
+// conditions the user should know about, such as a zone it had to leave out.
+type WarningReporter interface {
+	Warnings() []string
+}
+
 func ServiceIP() netip.Addr {
 	return tsaddr.TailscaleServiceIP()
 }
