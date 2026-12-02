@@ -159,9 +159,9 @@ lookups while it was on. Five things the review found in it, independent of the 
 | 7 | An override, a fallback, both, and two tailnets, without a real tailnet: Tailscale's own test login server (`tailscale.com/tstest/integration/testcontrol`, in the module cache; it hands a node any DNS settings and asks for no sign-in). In-process for step 2, and behind a test service on its own socket for the list output and the app's item. Whether this repository's copy of `tsnet` joins it is one trial run, not made yet | new test; the test service of `docs/fork.md` |
 | 8 | Optional, if a macOS virtual machine is at hand: the same in tunnel mode there — the real files, a killed service, a restart; and a script that writes a few hundred files of the same shape, to see what macOS does with them without tailmix | — |
 
-**The recorder** (read-only, every few seconds, every sample with its clock time). It asks through the system's
-own path — `dscacheutil -q host` or `dns-sd -G` — because `dig`, `host` and `nslookup` do not use the per-zone
-files (`man dig`, "macOS NOTICE").
+**The recorder** is `scripts/dns-recorder.py` (read-only, every few seconds, every sample with its clock time;
+its output holds the names of the tailnets and stays out of the repository). It asks through the system's own
+path, because `dig`, `host` and `nslookup` do not use the per-zone files (`man dig`, "macOS NOTICE").
 
 - `scutil --dns`: number of resolvers, how many point at tailmix, whether one of them has no domain.
 - `/etc/resolver`: number of files against the number of zones, the seconds until they match, the newest change
