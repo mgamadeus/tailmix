@@ -801,13 +801,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         submenu.addItem(.separator())
 
         // tailmixd changes a connection only while it is turned on.
-        let canChange = row.isActionable
-        if !canChange {
+        if !row.isActionable {
             submenu.addItem(infoItem("Turn on tailmix to change this connection", ""))
             submenu.addItem(.separator())
         }
+        // Every action comes from the row's list, where each has the grey
+        // line that says what it does.
+        let actions = row.actions
+        func items(_ group: ConnectionAction.Group) -> [NSMenuItem] {
+            actions.filter { $0.group == group }.flatMap { actionItems($0, of: row) }
+        }
         // The switch again, for the keyboard: Return on the row opens this menu.
-        submenu.addItem(actionItem(row.isOn ? "Turn Off" : "Turn On", #selector(toggleProfileItem(_:)), row.name, enabled: canChange))
+        items(.power).forEach(submenu.addItem)
         var facts: [NSMenuItem] = []
         if let thisMac = row.thisMac { facts.append(infoItem("This Mac", thisMac)) }
         if let count = row.deviceCount { facts += devicesItems(row, count: count) }
@@ -821,32 +826,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             submenu.addItem(.separator())
             facts.forEach(submenu.addItem)
         }
-        let locationActions = row.location.map { locationActionItems($0, for: row) } ?? []
-        locationActions.forEach(submenu.addItem)
-
-        submenu.addItem(.separator())
-        let routes = actionItem("Use This Tailnet’s Routes", #selector(toggleRoutes(_:)), row.name, enabled: canChange)
-        routes.state = row.usesRoutes ? .on : .off
-        let names = actionItem("Use This Tailnet’s Names", #selector(toggleDNS(_:)), row.name, enabled: canChange)
-        names.state = row.usesDNS ? .on : .off
-        if #available(macOS 14.4, *) {
-            routes.subtitle = "Reach the networks behind its devices"
-            names.subtitle = "Its device names resolve on this Mac"
-        }
-        submenu.addItem(routes)
-        submenu.addItem(names)
-        lookUpEverythingItems(row, canChange: canChange).forEach(submenu.addItem)
-        allTrafficItems(row, canChange: canChange).forEach(submenu.addItem)
-
-        if row.isTailscale {
+        // The routing actions that apply now, of a connection that uses location.
+        items(.location).forEach(submenu.addItem)
+        for group in [ConnectionAction.Group.use, .signIn, .manage] {
+            let groupItems = items(group)
+            if groupItems.isEmpty { continue }
             submenu.addItem(.separator())
-            submenu.addItem(actionItem("Sign In Again…", #selector(signInAgain(_:)), row.name, enabled: canChange && row.isOn))
-            submenu.addItem(actionItem("Sign Out…", #selector(signOutConnection(_:)), row.name, enabled: canChange && row.isOn))
+            groupItems.forEach(submenu.addItem)
         }
-        submenu.addItem(.separator())
-        submenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name, enabled: canChange))
-        submenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name, enabled: canChange))
         return submenu
+    }
+
+    /// One action of a connection's menu with its grey line. Before macOS
+    /// 14.4 an item has no such line and the words are its tooltip, except
+    /// for the two items whose line says what is in effect or why they
+    /// cannot be used: that is not left to a tooltip and gets a greyed line
+    /// of its own.
+    private func actionItems(_ action: ConnectionAction, of row: ProfileRow) -> [NSMenuItem] {
+        let item = actionItem(action.title, selector(for: action.kind), row.name, enabled: action.isEnabled)
+        if let isOn = action.isOn { item.state = isOn ? .on : .off }
+        var saysState = false
+        switch action.kind {
+        case .overrideRoutes:
+            // The direction the clicked item showed.
+            item.representedObject = row.location?.overrideRoutes.map { RoutesOverrideBox(profile: row.name, routes: $0) }
+        case .lookUpEverything:
+            saysState = true
+        case .allTraffic:
+            saysState = true
+            if let group = row.allTraffic.choice {
+                // Several exit nodes: the item opens the choice, with "Off" first.
+                item.action = nil
+                item.submenu = exitNodeChoice(group, isOn: row.allTraffic.isOn, canChange: row.isActionable)
+            }
+        default:
+            break
+        }
+        if #available(macOS 14.4, *) {
+            item.subtitle = action.detail
+            if saysState { item.toolTip = action.detail }
+            return [item]
+        }
+        item.toolTip = action.detail
+        return saysState && !action.detail.isEmpty ? [item, disabledItem(action.detail, indent: 1)] : [item]
+    }
+
+    private func selector(for kind: ConnectionAction.Kind) -> Selector {
+        switch kind {
+        case .toggle: return #selector(toggleProfileItem(_:))
+        case .overrideRoutes: return #selector(overrideRoutes(_:))
+        case .markHome: return #selector(markNetworkHome(_:))
+        case .forgetHome: return #selector(forgetNetwork(_:))
+        case .clearOverride: return #selector(clearRoutesOverride(_:))
+        case .useRoutes: return #selector(toggleRoutes(_:))
+        case .useNames: return #selector(toggleDNS(_:))
+        case .lookUpEverything: return #selector(toggleLookUpEverything(_:))
+        case .allTraffic: return #selector(toggleAllTraffic(_:))
+        case .signInAgain: return #selector(signInAgain(_:))
+        case .signOut: return #selector(signOutConnection(_:))
+        case .rename: return #selector(renameConnection(_:))
+        case .remove: return #selector(removeConnection(_:))
+        }
     }
 
     /// "Devices": how many other devices the tailnet has and, as a submenu,
@@ -955,52 +995,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
-    /// "Look Up Everything Through This Tailnet": this connection's DNS
-    /// servers for the names no tailnet claims. The checkmark is the choice,
-    /// the grey line what is in effect. Always there — a tailnet that names
-    /// no such servers says so instead of hiding the option.
-    private func lookUpEverythingItems(_ row: ProfileRow, canChange: Bool) -> [NSMenuItem] {
-        let state = row.lookUpEverything
-        let item = actionItem("Look Up Everything Through This Tailnet", #selector(toggleLookUpEverything(_:)), row.name,
-                              enabled: canChange && state.isEnabled)
-        item.state = state.isOn ? .on : .off
-        item.toolTip = state.detail
-        if #available(macOS 14.4, *) {
-            item.subtitle = state.detail
-            return [item]
-        }
-        return state.detail.isEmpty ? [item] : [item, disabledItem(state.detail, indent: 1)]
-    }
-
-    /// "Send All Traffic Through This Tailnet": the exit node, offered where
-    /// a person looks for it. Always there — a tailnet without an exit node
-    /// says so in the grey line instead of hiding the option.
-    private func allTrafficItems(_ row: ProfileRow, canChange: Bool) -> [NSMenuItem] {
-        let state = row.allTraffic
-        let item = actionItem("Send All Traffic Through This Tailnet", #selector(toggleAllTraffic(_:)), row.name,
-                              enabled: canChange && state.isEnabled)
-        item.state = state.isOn ? .on : .off
-        item.toolTip = state.detail
-        if let group = state.choice {
-            // Several exit nodes: the item opens the choice, with "Off" first.
-            item.action = nil
-            let choice = NSMenu()
-            choice.delegate = self
-            choice.autoenablesItems = false
-            let off = NSMenuItem(title: "Off", action: #selector(clearExitNode), keyEquivalent: "")
-            off.target = self
-            off.state = state.isOn ? .off : .on
-            off.isEnabled = state.isOn && canChange && !busy
-            choice.addItem(off)
-            choice.addItem(.separator())
-            addExitNodeChoices(group, to: choice)
-            item.submenu = choice
-        }
-        if #available(macOS 14.4, *) {
-            item.subtitle = state.detail
-            return [item]
-        }
-        return state.detail.isEmpty ? [item] : [item, disabledItem(state.detail, indent: 1)]
+    /// The choice "Send All Traffic Through This Tailnet" opens for a
+    /// tailnet with several exit nodes: "Off" first, then the exit nodes.
+    private func exitNodeChoice(_ group: ExitNodeProfileGroup, isOn: Bool, canChange: Bool) -> NSMenu {
+        let choice = NSMenu()
+        choice.delegate = self
+        choice.autoenablesItems = false
+        let off = NSMenuItem(title: "Off", action: #selector(clearExitNode), keyEquivalent: "")
+        off.target = self
+        off.state = isOn ? .off : .on
+        off.isEnabled = isOn && canChange && !busy
+        choice.addItem(off)
+        choice.addItem(.separator())
+        addExitNodeChoices(group, to: choice)
+        return choice
     }
 
     /// One tailnet's exit nodes: those without a place first, then a
@@ -1050,29 +1058,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private static func truncated(_ message: String, limit: Int = 80) -> String {
         let line = message.split(whereSeparator: \.isNewline).joined(separator: " ")
         return line.count <= limit ? line : String(line.prefix(limit - 1)) + "…"
-    }
-
-    /// The routing actions that apply now, in the order: use/skip routes,
-    /// mark/forget the network, return to automatic.
-    private func locationActionItems(_ location: LocationRow, for row: ProfileRow) -> [NSMenuItem] {
-        var overrideBox: RoutesOverrideBox?
-        if let routes = location.overrideRoutes {
-            overrideBox = RoutesOverrideBox(profile: row.name, routes: routes)
-        }
-        let actions: [(String?, Selector, Any?)] = [
-            (location.overrideTitle, #selector(overrideRoutes(_:)), overrideBox),
-            (location.markTitle, #selector(markNetworkHome(_:)), row.name),
-            (location.forgetTitle, #selector(forgetNetwork(_:)), row.name),
-            (location.clearOverrideTitle, #selector(clearRoutesOverride(_:)), row.name),
-        ]
-        return actions.compactMap { title, action, represented in
-            guard let title else { return nil }
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            item.target = self
-            item.representedObject = represented
-            item.isEnabled = row.isActionable && !busy
-            return item
-        }
     }
 
     private func addExitNodes() {

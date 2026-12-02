@@ -80,6 +80,10 @@ These decide every change. The app's page tells the same from the user's side ("
 7. **The service logs nothing Tailscale would not log** (upstream's rule): no addresses, names or identities.
 8. **An option a tailnet cannot offer stays in the menu**, greyed out, with the reason in the grey line below it
    (`NSMenuItem.subtitle`; before macOS 14.4 a greyed line of its own). A missing option is never just missing.
+9. **Every action of a connection's menu says what it does** in the grey line below it (before macOS 14.4 in its
+   tooltip, without a line of its own); greyed out, it says why where that is known. The menu is built from
+   `ProfileRow.actions` in `TailmixKit`, where every action carries its line, and a test reads every line in every
+   state of a connection. A new action goes into that list, not into the app delegate.
 
 ## How one Mac is in several tailnets, and what follows
 
@@ -123,7 +127,7 @@ build needs Xcode), `gh` for releases.
 | To | Run | Note |
 |---|---|---|
 | Check the Go side | `mkdir -p /tmp/t && TMPDIR=/tmp/t make check` | The tests of `cmd/tailmixd` need a short temporary folder on macOS (a Unix socket path has a length limit); with the default one they fail. Run like this on 2026-12-01: tests of 24 packages, `vet`, `staticcheck`, `govulncheck`, `go mod tidy -diff` and the licence check pass; the last step, `install-test`, checks Linux paths and fails on macOS with and without this fork's changes — the run ends with `Installed tailmix v1.2.3.`, `[install-test] Error 1`, `[check] Error 2`. A failure anywhere before that is new |
-| Check the app | `make macos-app-test` | Swift Testing; 148 tests on 2026-12-02 |
+| Check the app | `make macos-app-test` | Swift Testing; 156 tests on 2026-12-02 |
 | Build for this Mac | `scripts/local-build.sh` | `dist/local/app.noindex/tailmix.app`, ad hoc signature: runs on this Mac only and never updates itself. `.noindex` keeps a second tailmix out of Spotlight. The script deletes `dist/local` first, as the release script deletes `dist/release` |
 | See every state of the menu and the windows | `TAILMIX_MENU_PREVIEW=/tmp/p <app>/Contents/MacOS/TailmixMenu` | draws sample states, light and dark, into `/tmp/p-menu.png`, `-windows.png`, `-icon.png`. Look at the pictures after every change of a view |
 | See the real menu without clicking | `TAILMIX_MENU_DESCRIBE=1 <app>/Contents/MacOS/TailmixMenu` | reads the running service once, prints the menu with every submenu and the settings, quits. Changes nothing; a second icon shows in the menu bar for the moment it runs. With `TAILMIX_UPDATE_AVAILABLE=v9.9.9` it prints the menu as if that version had been found |
@@ -397,6 +401,11 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
   and one menu item per connection ("Look Up Everything Through This Tailnet") sets the choice. The item's states
   are covered by tests from sample statuses; it has not been seen in a real menu, and nobody has clicked it. The
   plan also says how the per-zone mode can be watched on a Mac before any new code runs there, and the way back.
+- The list under **Devices** and the grey lines under a connection's actions are built on the branch and covered
+  by tests of the service's answer and of what the menu holds; **neither has been seen in a real menu**. Tests do
+  not show how the open menu takes the list when the answer arrives (the **Devices** submenu is filled in place),
+  nor how wide the longest lines make a connection's menu. A service from before the list answers "not found", so
+  the row is greyed out until the service is updated.
 - GitHub shows the default branch, `main`: the fork's front page is upstream's README without the app. The main
   README on `app` says at its top what the fork adds; below that it is upstream's and describes the command line
   and upstream's installer, which installs upstream's release without the app.

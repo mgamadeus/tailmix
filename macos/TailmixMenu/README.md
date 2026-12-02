@@ -26,6 +26,9 @@ and managing connections all happen in the app; none of it needs a terminal.
 6. **An option that cannot be used stays in the menu and says why.** It is
    greyed out, with the reason in the grey line below it — a tailnet without
    an exit node says so instead of hiding the option.
+7. **Every action says what it does.** In a connection's menu each action has
+   a grey line below it, so **Sign Out…** and **Remove…** can be told apart
+   before either is clicked.
 
 ## The menu
 
@@ -44,6 +47,32 @@ and managing connections all happen in the app; none of it needs a terminal.
   **Sign Out…**, **Rename…**, **Remove…**, and the location actions of a
   profile that uses location. **Turn On / Turn Off** is there again for the
   keyboard.
+- Each of these actions has a grey line below it that says what a click
+  does:
+  - **Turn Off** — `Disconnects this tailnet. You stay signed in`; **Turn
+    On** — `Connects this tailnet. Opens the sign-in page if it is not
+    signed in`.
+  - **Use This Tailnet’s Routes** — `Reach the networks behind its
+    devices`; **Use This Tailnet’s Names** — `Its device names resolve on
+    this Mac`. The two items after them say what is in effect, see below.
+  - **Sign In Again…** — `Opens the sign-in page again, to renew the sign-in
+    or use another account`; **Sign Out…** — `Ends your sign-in. The
+    connection stays in this list`. Both need the connection to be on; off,
+    they are greyed out and say `Turn this connection on to use this`.
+  - **Rename…** — `Changes the name shown here. Sign-in and settings stay`;
+    **Remove…** — `Takes it off this list. The sign-in stays on this Mac;
+    sign out first to forget it`.
+  - The location actions: **Use … routes now** and **Skip … routes now** —
+    `Ignores the location until it changes: its routes and names are used
+    as set below` or `… stay unused`; **This network is home** — `Remembers
+    this network as home. At home, its routes and names are not used`;
+    **Forget this network** — `This network is no longer home, so its routes
+    and names are used here`; **Return to automatic** — `Ends the override:
+    home or away decides again whether routes and names are used`.
+
+  While tailmix is off every action is greyed out; the menu says so once at
+  its top and the lines stay. Before macOS 14.4 a menu item has no such
+  line: the words are the item's tooltip.
 - **Devices** says how many other devices the tailnet has and lists them in
   its submenu: each with its short name and, in the grey line below, the
   address this Mac reaches it at, `online` or `offline`, and `offers an exit
