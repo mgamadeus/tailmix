@@ -903,11 +903,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     private func fill(_ rows: (row: NSMenuItem, reason: NSMenuItem?), with devices: DevicesItem) {
         let item = rows.row
-        let font = NSFont.menuFont(ofSize: 0)
-        let title = NSMutableAttributedString(string: "Devices", attributes: [.font: font])
-        title.append(NSAttributedString(string: "   \(devices.count)", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
-        item.title = "Devices: \(devices.count)"
-        item.attributedTitle = title
+        item.title = "Devices   \(devices.count)"
         // Looking is not a change: the row stays usable while tailmix is
         // off or an action runs.
         item.isEnabled = devices.isEnabled
@@ -915,9 +911,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         rows.reason?.title = devices.detail
         rows.reason?.isHidden = devices.detail.isEmpty
         guard devices.isEnabled else {
+            // Greyed out as a whole, in the plain title: the line below it
+            // is the item's subtitle, which goes with a plain title.
+            item.attributedTitle = nil
             item.submenu = nil
             return
         }
+        // The count in grey, as the values of the lines around it.
+        let font = NSFont.menuFont(ofSize: 0)
+        let title = NSMutableAttributedString(string: "Devices", attributes: [.font: font])
+        title.append(NSAttributedString(string: "   \(devices.count)", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+        item.attributedTitle = title
         let submenu = item.submenu ?? NSMenu()
         if item.submenu == nil {
             submenu.delegate = self
