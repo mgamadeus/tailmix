@@ -219,10 +219,10 @@ Written before the switch, in the order to try. Steps 1–3 need neither DNS nor
 | 5 | Start the kept previous app and let it install its own service — it offers the install whenever the installed version differs from its own (`ServiceInstaller.need`), and the service's archive is inside the app | the kept app |
 
 The menu item is **not** a way back in every case: an app older than the service has no item, a connection that
-is reconnecting offers nothing to bind, and a service that does not answer takes no call. "Update Service" runs no
-internet check today (`AppDelegate.swift:1811`); the app gets one after the install, with the same notice as the
-other switches. That check asks two public hosts (`Connectivity.swift`): it sees a dead internet, not dead tailnet
-names — those the recorder watches.
+is reconnecting offers nothing to bind, and a service that does not answer takes no call. "Update Service" asks the internet before the
+password prompt and again ten seconds after the install, with the same notice as the other switches (built
+2026-12-02, `61bd2ce`). That check asks two public hosts (`Connectivity.swift`): it sees a dead internet, not dead
+tailnet names — those the recorder watches.
 
 ## Other systems
 
@@ -244,7 +244,7 @@ fork publishes no Linux build.
 
 | App | Service | Result |
 |---|---|---|
-| new | old | no item (the service does not report `fallback`); everything as today |
+| new | old | the item is there, greyed out, with "Update the service to use this" (the service does not report `fallback`); everything else as today |
 | old | new | the fallback is no longer used; no item — the command line sets the binding. The release notes say so |
 | service back to an older one | | the fallback is imported again; a binding made in between stays valid |
 
@@ -289,7 +289,7 @@ fork publishes no Linux build.
 | `57d9913` | step 4: zones without a default, per kind of backend; tailmix's own addresses are taken out of a host's base configuration | — |
 | `b233efa` | step 7, in-process: the source of `.` read from a real netmap of the test login server | two indirect requirements in `go.mod` |
 | `61bd2ce` | the internet check after "Update Service": asked before the password prompt, again ten seconds after the install, with the notice of the other switches | one function installs, repairs and updates the service, so all three get the check — only when the install went through and the check is on in Settings. The prompt comes up to four seconds later when nothing answers. No test of its own: the verdict is the tested one of the other switches, the rest is window code |
-| the commit after `61bd2ce` | the item "Look Up Everything Through This Tailnet" in every connection's menu, from the status alone: bind, unbind and move (bind with replace), each through the safety check; "Remove…" unbinds `.` first; 18 tests (every row of the item's table, the version rule, the requests) | below |
+| `1091d71` | the item "Look Up Everything Through This Tailnet" in every connection's menu, from the status alone: bind, unbind and move (bind with replace), each through the safety check; "Remove…" unbinds `.` first; 18 tests (every row of the item's table, the version rule, the requests) | below |
 
 Where the app differs from "App" and "Mixed versions" above:
 
