@@ -370,6 +370,7 @@ As of 2026-12-02, all on one Mac (Apple silicon, macOS 27.2.1).
 | The service's guards and the operator's rights | Go tests and a test service |
 | The per-zone DNS mode with a released service, before any new code ran | 2026-12-02, with the recorder: 4½ minutes, no name failed that did not fail before; back with one command ([dns-default-route-plan.md](dns-default-route-plan.md) › "What the test showed") |
 | The DNS change, the device list and the lines under the actions, in a real service and a real menu | 2026-12-02, the ad hoc build `v0.2.0-dev.108`, the service updated by a person through "Update Service": read afterwards and watched with the recorder across a sleep and a wake on another network; the menu read as text (`TAILMIX_MENU_DESCRIBE`) |
+| The look of a connection's menu with a grey line under every action | 2026-12-02, by a person, with the ad hoc build: every line is there and readable; the two longest ("Sign In Again…", "Remove…") wrap onto a second line |
 
 | Not tried by anyone | |
 |---|---|
@@ -381,7 +382,7 @@ As of 2026-12-02, all on one Mac (Apple silicon, macOS 27.2.1).
 | "Disconnect Tailscale and Turn On" against a really connected Tailscale app; a real outage that triggers the safety check | |
 | Turning one of two connections off; overlapping routes of two tailnets; a peer in the second tailnet | |
 | Taking in upstream; putting the signing identity and the notary profile on a second Mac | |
-| A click on "Look Up Everything Through This Tailnet" or on a device's "Copy Name" / "Copy Address"; the look and the width of a connection's menu with the grey lines; how an open **Devices** submenu takes the list when the answer arrives | the menu was read as text only |
+| A click on "Look Up Everything Through This Tailnet" or on a device's "Copy Name" / "Copy Address"; how an open **Devices** submenu takes the list when the answer arrives | the menu was read as text, and a connection's menu was looked at by a person |
 | An override (resolvers ordered for every name) from a real tailnet | tests only |
 
 ## Known limits
