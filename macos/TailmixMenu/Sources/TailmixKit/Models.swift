@@ -55,6 +55,9 @@ public struct Profile: Equatable, Decodable {
     public var controlURL: String
     /// This Mac's addresses in the connection's tailnet.
     public var selfIPs: [String]
+    /// The DNS routes the connection's tailnet offers; empty while the
+    /// connection is not started.
+    public var availableDNSRoutes: [AvailableDNSRoute]
 
     public init(id: String = "", name: String, kind: String = "tailscale", enabled: Bool,
                 runtimeState: String, backendState: String = "", selfDNSName: String = "",
@@ -63,7 +66,7 @@ public struct Profile: Equatable, Decodable {
                 routesInEffect: Bool = false, location: ProfileLocation? = nil,
                 keyExpiry: Date? = nil, keyExpired: Bool = false,
                 loginName: String = "", profilePicURL: String = "", controlURL: String = "",
-                selfIPs: [String] = []) {
+                selfIPs: [String] = [], availableDNSRoutes: [AvailableDNSRoute] = []) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -84,6 +87,7 @@ public struct Profile: Equatable, Decodable {
         self.profilePicURL = profilePicURL
         self.controlURL = controlURL
         self.selfIPs = selfIPs
+        self.availableDNSRoutes = availableDNSRoutes
     }
 
     public init(from decoder: Decoder) throws {
@@ -108,6 +112,7 @@ public struct Profile: Equatable, Decodable {
         profilePicURL = try c.decodeIfPresent(String.self, forKey: .profilePicURL) ?? ""
         controlURL = try c.decodeIfPresent(String.self, forKey: .controlURL) ?? ""
         selfIPs = try c.decodeIfPresent([String].self, forKey: .selfIPs) ?? []
+        availableDNSRoutes = try c.decodeIfPresent([AvailableDNSRoute].self, forKey: .availableDNSRoutes) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -120,6 +125,7 @@ public struct Profile: Equatable, Decodable {
         case profilePicURL = "profilePicUrl"
         case controlURL = "controlUrl"
         case selfIPs = "selfIps"
+        case availableDNSRoutes = "availableDnsRoutes"
     }
 }
 
@@ -304,6 +310,133 @@ public struct ExitNodes: Equatable, Decodable {
     private enum CodingKeys: String, CodingKey { case selected, available, reconcileError }
 }
 
+/// A DNS route a connection's tailnet offers: a domain, or "." for every
+/// name no other route covers.
+public struct AvailableDNSRoute: Equatable, Decodable {
+    public var domain: String
+    /// Where the tailnet's settings name it: "magicdns", "split-dns",
+    /// "default" (resolvers its admin ordered for every name) or "fallback"
+    /// (resolvers named only for a device that has none). A service before
+    /// v0.2.0-dev.96 says "default" for both.
+    public var source: String
+
+    public init(domain: String, source: String) {
+        self.domain = domain
+        self.source = source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        domain = try c.decodeIfPresent(String.self, forKey: .domain) ?? ""
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey { case domain, source }
+}
+
+/// A DNS route as the service's policy placed it: bound to a connection by
+/// hand, imported because the connection's names are in use, or automatic.
+public struct DNSRouteBinding: Equatable, Decodable {
+    public var domain: String
+    /// Empty for a route two connections compete for.
+    public var profileID: String
+    public var profileName: String
+    public var source: String
+    /// "installed", "waiting" or "overridden".
+    public var state: String
+    /// Why it is not installed: "profile_unavailable",
+    /// "dns_route_not_advertised", "ambiguous_route", "explicit_override", …
+    public var reason: String
+
+    public init(domain: String, profileID: String = "", profileName: String = "", source: String = "",
+                state: String = "installed", reason: String = "") {
+        self.domain = domain
+        self.profileID = profileID
+        self.profileName = profileName
+        self.source = source
+        self.state = state
+        self.reason = reason
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        domain = try c.decodeIfPresent(String.self, forKey: .domain) ?? ""
+        profileID = try c.decodeIfPresent(String.self, forKey: .profileID) ?? ""
+        profileName = try c.decodeIfPresent(String.self, forKey: .profileName) ?? ""
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case domain, profileName, source, state, reason
+        case profileID = "profileId"
+    }
+}
+
+/// A connection whose names are in use right now: configured, and not
+/// switched off by the network location.
+public struct AcceptAllProfile: Equatable, Decodable {
+    public var profileID: String
+    public var profileName: String
+
+    public init(profileID: String = "", profileName: String) {
+        self.profileID = profileID
+        self.profileName = profileName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        profileID = try c.decodeIfPresent(String.self, forKey: .profileID) ?? ""
+        profileName = try c.decodeIfPresent(String.self, forKey: .profileName) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case profileName
+        case profileID = "profileId"
+    }
+}
+
+/// Which connection answers which names, as the status reports it. What each
+/// connection offers is in its profile (availableDNSRoutes).
+public struct DNSRoutes: Equatable, Decodable {
+    public var acceptAllProfiles: [AcceptAllProfile]
+    public var bindings: [DNSRouteBinding]
+    public var imported: [DNSRouteBinding]
+    public var automatic: [DNSRouteBinding]
+
+    public init(acceptAllProfiles: [AcceptAllProfile] = [], bindings: [DNSRouteBinding] = [],
+                imported: [DNSRouteBinding] = [], automatic: [DNSRouteBinding] = []) {
+        self.acceptAllProfiles = acceptAllProfiles
+        self.bindings = bindings
+        self.imported = imported
+        self.automatic = automatic
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        acceptAllProfiles = try c.decodeIfPresent([AcceptAllProfile].self, forKey: .acceptAllProfiles) ?? []
+        bindings = try c.decodeIfPresent([DNSRouteBinding].self, forKey: .bindings) ?? []
+        imported = try c.decodeIfPresent([DNSRouteBinding].self, forKey: .imported) ?? []
+        automatic = try c.decodeIfPresent([DNSRouteBinding].self, forKey: .automatic) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case acceptAllProfiles, bindings, imported, automatic }
+}
+
+/// What "GET /v1/version" tells about the running service.
+struct ServiceVersion: Decodable {
+    /// Such as "v0.2.0-dev.96".
+    var short: String
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        short = try c.decodeIfPresent(String.self, forKey: .short) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey { case short }
+}
+
 public struct Status: Equatable, Decodable {
     /// "up" or "down".
     public var state: String
@@ -316,14 +449,16 @@ public struct Status: Equatable, Decodable {
     public var otherClients: [String]
     /// Why tailmix is off when it turned itself off: "other_client".
     public var offReason: String
+    public var dnsRoutes: DNSRoutes
 
     public init(state: String = "up", profiles: [Profile] = [], warnings: [String] = [],
-                otherClients: [String] = [], offReason: String = "") {
+                otherClients: [String] = [], offReason: String = "", dnsRoutes: DNSRoutes = DNSRoutes()) {
         self.state = state
         self.profiles = profiles
         self.warnings = warnings
         self.otherClients = otherClients
         self.offReason = offReason
+        self.dnsRoutes = dnsRoutes
     }
 
     public init(from decoder: Decoder) throws {
@@ -333,9 +468,10 @@ public struct Status: Equatable, Decodable {
         warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
         otherClients = try c.decodeIfPresent([String].self, forKey: .otherClients) ?? []
         offReason = try c.decodeIfPresent(String.self, forKey: .offReason) ?? ""
+        dnsRoutes = try c.decodeIfPresent(DNSRoutes.self, forKey: .dnsRoutes) ?? DNSRoutes()
     }
 
-    private enum CodingKeys: String, CodingKey { case state, profiles, warnings, otherClients, offReason }
+    private enum CodingKeys: String, CodingKey { case state, profiles, warnings, otherClients, offReason, dnsRoutes }
 }
 
 public struct Operator: Equatable, Decodable {

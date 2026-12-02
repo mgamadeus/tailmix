@@ -3,8 +3,11 @@
 Status: **plan after review**, 2026-12-02 — challenged by three independent reviewers (two Claude models and one
 model of another vendor), every finding checked at the code or on the Mac before it was taken in ("What the review
 changed" at the end). **Built 2026-12-02, in the repository only:** the service's part — the source `fallback`
-and the import that skips it, H1, H3, H4, the tests of steps 1–5 and the in-process half of step 7 ("What was
-built" at the end). Not built: the app's item, H2, H5. **Nothing was changed on any Mac, nothing is released.**
+and the import that skips it, H1, H3, H4, the tests of steps 1–5 and the in-process half of step 7 — and the
+app's part: the menu item with its tests from sample statuses (step 6 without the preview picture), "Remove…"
+that takes the connection's binding along, and the internet check after "Update Service" ("What was built" at the
+end). Not built: H2, H5, the test service of step 7. **Nothing was changed on any Mac, nothing is released; the
+app with the item has not been started on any Mac.**
 Times are UTC. Tailscale's
 behaviour is read from the version this repository builds against, `tailscale.com v1.104.7`.
 
@@ -275,7 +278,8 @@ fork publishes no Linux build.
 
 ## What was built
 
-2026-12-02, branch `app`, the service only. `make check` passes except `install-test`, which fails as before.
+2026-12-02, branch `app`: the service, then the app (the last two rows). `make check` passes except
+`install-test`, which fails as before; `make macos-app-test` passes with 138 tests.
 
 | Commit | What | Differs from the plan above |
 |---|---|---|
@@ -284,9 +288,40 @@ fork publishes no Linux build.
 | `24e014b` | H3 and H4 in the macOS wrapper: a zone with a foreign file, or with a name that is no file name, is kept from Tailscale's configurator | reported as a line under the status' `warnings` (the app shows those in amber), not as a row of the routes list; the log carries counts, never names. When no zone is left, the name servers are dropped too — alone they would make tailmix the resolver for every name |
 | `57d9913` | step 4: zones without a default, per kind of backend; tailmix's own addresses are taken out of a host's base configuration | — |
 | `b233efa` | step 7, in-process: the source of `.` read from a real netmap of the test login server | two indirect requirements in `go.mod` |
+| `61bd2ce` | the internet check after "Update Service": asked before the password prompt, again ten seconds after the install, with the notice of the other switches | one function installs, repairs and updates the service, so all three get the check — only when the install went through and the check is on in Settings. The prompt comes up to four seconds later when nothing answers. No test of its own: the verdict is the tested one of the other switches, the rest is window code |
+| the commit after `61bd2ce` | the item "Look Up Everything Through This Tailnet" in every connection's menu, from the status alone: bind, unbind and move (bind with replace), each through the safety check; "Remove…" unbinds `.` first; 18 tests (every row of the item's table, the version rule, the requests) | below |
+
+Where the app differs from "App" and "Mixed versions" above:
+
+- **No new read of DNS routes.** The status the app reads anyway holds what the item needs: per connection the
+  routes its tailnet offers (`availableDnsRoutes`), and under `dnsRoutes` the bindings, the imports, the automatic
+  routes and the connections whose names are in use. New is one read of `GET /v1/version`: the item goes by the
+  version of the service that answers, not by the installed command's.
+- **With an older service the item is there, greyed out** ("Update the service to use this"), as "App" says and
+  rule 8 of `docs/fork.md` asks — not absent, as the table "Mixed versions" says. A choice made on the command
+  line still shows as a checkmark. Older means before `v0.2.0-dev.96`, the version of `e4bfd77`; a version the
+  app cannot read counts as older.
+- **"Names not in use" greys out only the switching on.** A binding does not depend on that setting
+  (`routingpolicy/policy.go`, the loop over the bindings; run through the policy once by hand, in no kept test):
+  one that exists stays in effect when the names are switched off, by hand or by the network location, and the
+  item then shows it checked and lets it be taken back.
+- **While tailmix is off the item is greyed out in both directions**, like every item of a connection's menu
+  ("Turn on tailmix to use this"). The service would take the call (`cmd/tailmixd/policyapi.go`,
+  `applyDNSPatchLocked` asks for no running service — read, not tried). For "The way back" this means: after the
+  safety check has turned tailmix off, the menu item is a way back only once tailmix is on again; the command line
+  is not bound to that.
+- **Two lines the table does not have.** With an exit node selected and no other choice, the off line names the
+  exit node's tailnet instead of the network's DNS. And where two admins order an override, the line names the
+  tailnets between which it is undecided.
+- **"Remove…" removes the `.` binding only**, not bindings of single domains or routes made on the command line.
+  The refusal `profile_has_bindings` named in "App" applies to a removal with `--purge` alone
+  (`cmd/tailmixd/supervisor.go`, `RemoveProfile`), which the app never asks for; what the step prevents is the
+  binding that keeps its place and comes back. A binding left by a connection that an older app removed is not
+  cleaned up; the item of a connection that offers resolvers shows it and can move it.
+- **No preview picture** (step 6): the preview draws the main menu and the windows, no connection's menu.
 
 Counter-check: with the skip switched off, four of the new tests fail. Not built: H2 and H5 (6a decides them), the
-app's item, the test service of step 7. Not run: anything on Linux beyond `go vet`.
+test service of step 7. Not run: anything on Linux beyond `go vet`; the app with the item, on any Mac.
 
 ## What the review changed
 

@@ -122,7 +122,7 @@ build needs Xcode), `gh` for releases.
 | To | Run | Note |
 |---|---|---|
 | Check the Go side | `mkdir -p /tmp/t && TMPDIR=/tmp/t make check` | The tests of `cmd/tailmixd` need a short temporary folder on macOS (a Unix socket path has a length limit); with the default one they fail. Run like this on 2026-12-01: tests of 24 packages, `vet`, `staticcheck`, `govulncheck`, `go mod tidy -diff` and the licence check pass; the last step, `install-test`, checks Linux paths and fails on macOS with and without this fork's changes — the run ends with `Installed tailmix v1.2.3.`, `[install-test] Error 1`, `[check] Error 2`. A failure anywhere before that is new |
-| Check the app | `make macos-app-test` | Swift Testing; 120 tests on 2026-12-02 |
+| Check the app | `make macos-app-test` | Swift Testing; 138 tests on 2026-12-02 |
 | Build for this Mac | `scripts/local-build.sh` | `dist/local/app.noindex/tailmix.app`, ad hoc signature: runs on this Mac only and never updates itself. `.noindex` keeps a second tailmix out of Spotlight. The script deletes `dist/local` first, as the release script deletes `dist/release` |
 | See every state of the menu and the windows | `TAILMIX_MENU_PREVIEW=/tmp/p <app>/Contents/MacOS/TailmixMenu` | draws sample states, light and dark, into `/tmp/p-menu.png`, `-windows.png`, `-icon.png`. Look at the pictures after every change of a view |
 | See the real menu without clicking | `TAILMIX_MENU_DESCRIBE=1 <app>/Contents/MacOS/TailmixMenu` | reads the running service once, prints the menu with every submenu and the settings, quits. Changes nothing; a second icon shows in the menu bar for the moment it runs. With `TAILMIX_UPDATE_AVAILABLE=v9.9.9` it prints the menu as if that version had been found |
@@ -390,10 +390,11 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
   [dns-default-route-plan.md](dns-default-route-plan.md) says how real traffic through one can be tried, and what
   the DNS change does for it.
 - A tailnet's fallback resolvers become the resolver for every name on the Mac ("How one Mac is in several
-  tailnets") in every released version. The fix is planned and reviewed; **its service part is built on the
-  branch, tried on no Mac and not released**, the menu item is not built:
+  tailnets") in every released version. The fix is planned and reviewed; **its service part and the menu item are
+  built on the branch, tried on no Mac and not released**:
   [dns-default-route-plan.md](dns-default-route-plan.md) — a fallback is no longer imported, an override still is,
-  and one menu item per connection sets the choice. The
+  and one menu item per connection ("Look Up Everything Through This Tailnet") sets the choice. The item's states
+  are covered by tests from sample statuses; it has not been seen in a real menu, and nobody has clicked it. The
   plan also says how the per-zone mode can be watched on a Mac before any new code runs there, and the way back.
 - GitHub shows the default branch, `main`: the fork's front page is upstream's README without the app. The main
   README on `app` says at its top what the fork adds; below that it is upstream's and describes the command line

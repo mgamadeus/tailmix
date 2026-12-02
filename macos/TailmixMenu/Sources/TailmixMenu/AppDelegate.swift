@@ -809,6 +809,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         submenu.addItem(routes)
         submenu.addItem(names)
+        lookUpEverythingItems(row, canChange: canChange).forEach(submenu.addItem)
         allTrafficItems(row, canChange: canChange).forEach(submenu.addItem)
 
         if row.isTailscale {
@@ -820,6 +821,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         submenu.addItem(actionItem("Rename…", #selector(renameConnection(_:)), row.name, enabled: canChange))
         submenu.addItem(actionItem("Remove…", #selector(removeConnection(_:)), row.name, enabled: canChange))
         return submenu
+    }
+
+    /// "Look Up Everything Through This Tailnet": this connection's DNS
+    /// servers for the names no tailnet claims. The checkmark is the choice,
+    /// the grey line what is in effect. Always there — a tailnet that names
+    /// no such servers says so instead of hiding the option.
+    private func lookUpEverythingItems(_ row: ProfileRow, canChange: Bool) -> [NSMenuItem] {
+        let state = row.lookUpEverything
+        let item = actionItem("Look Up Everything Through This Tailnet", #selector(toggleLookUpEverything(_:)), row.name,
+                              enabled: canChange && state.isEnabled)
+        item.state = state.isOn ? .on : .off
+        item.toolTip = state.detail
+        if #available(macOS 14.4, *) {
+            item.subtitle = state.detail
+            return [item]
+        }
+        return state.detail.isEmpty ? [item] : [item, disabledItem(state.detail, indent: 1)]
     }
 
     /// "Send All Traffic Through This Tailnet": the exit node, offered where
@@ -1119,8 +1137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
               confirm("Remove \(name)?", "The connection is turned off and taken off the list. Its sign-in is kept on this Mac: adding a connection with the same name brings it back.", confirmTitle: "Remove")
         else { return }
         if pendingSignIn?.name == name { pendingSignIn = nil }
+        // The service keeps a removed connection's choice for every name.
+        let holdsBinding = model.profiles.first { $0.name == name }?.lookUpEverything.holdsBinding ?? false
         perform("remove \(name)") { client in
-            try client.removeProfile(name)
+            try client.removeProfile(name, unbindingAllNames: holdsBinding)
         }
     }
 
@@ -1170,6 +1190,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         guard let name = sender.representedObject as? String else { return }
         perform("return \(name) to automatic routes") { client in
             _ = try client.clearLocationOverride(name)
+        }
+    }
+
+    /// Chooses a connection's DNS servers for the names no tailnet claims,
+    /// or takes that choice back. Both change who answers every ordinary
+    /// name, so both ask the internet before and after.
+    @objc private func toggleLookUpEverything(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              let state = model.profiles.first(where: { $0.name == name })?.lookUpEverything else { return }
+        switch state.click {
+        case .nothing:
+            return
+        case .unbind:
+            perform("stop looking up everything through \(name)", checksInternet: true) { client in
+                try client.unbindAllNames(from: name)
+            }
+        case .bind, .move:
+            let replace = state.click == .move
+            perform("look up everything through \(name)", checksInternet: true) { client in
+                try client.bindAllNames(to: name, replace: replace)
+            }
         }
     }
 
@@ -1300,6 +1341,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             return "Tailscale is connected on this Mac, and tailmix does not start beside it. Disconnect Tailscale, then try again."
         case "profile_exists":
             return "A connection with this name exists already."
+        case "dns_route_binding_conflict", "binding_profile_mismatch":
+            return "Another connection was chosen to look up everything in the meantime. Open the menu again and choose there."
         case "http_404", "unsupported":
             if case .update = serviceNeed {
                 return "The app is newer than its background service. Choose Update Service at the top of the tailmix menu, then try again."

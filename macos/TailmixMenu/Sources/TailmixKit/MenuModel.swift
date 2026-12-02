@@ -173,6 +173,45 @@ public struct ProfileRow: Equatable {
     public var deviceCount: Int?
     /// "Send All Traffic Through This Tailnet" in the connection's menu.
     public var allTraffic = AllTrafficItem()
+    /// "Look Up Everything Through This Tailnet" in the connection's menu.
+    public var lookUpEverything = LookUpEverythingItem()
+}
+
+/// "Look Up Everything Through This Tailnet": which connection's DNS servers
+/// answer the names no tailnet claims, seen from one connection. The item is
+/// always in the connection's menu; when it cannot be used, `detail` says why.
+///
+/// The checkmark is the choice and the line below it what is in effect, so
+/// that a choice that is not in effect can still be seen and taken back.
+public struct LookUpEverythingItem: Equatable {
+    /// What a click on the item asks the service to do.
+    public enum Click: Equatable {
+        case nothing
+        /// Bind the DNS route "." to this connection.
+        case bind
+        /// Remove that binding.
+        case unbind
+        /// Bind it here although another connection holds it, or orders the same.
+        case move
+    }
+
+    /// The choice: "." is bound to this connection, or the resolvers its
+    /// tailnet's admin ordered for every name are in use.
+    public var isOn = false
+    /// The grey line below the title: who answers other names, or why the
+    /// item cannot be used.
+    public var detail = ""
+    /// Chosen, but not in effect.
+    public var isWarning = false
+    public var click = Click.nothing
+    /// "." is bound to this connection. Removing the connection takes the
+    /// binding away first; the service would keep it.
+    public var holdsBinding = false
+
+    /// A click changes something.
+    public var isEnabled: Bool { click != .nothing }
+
+    public init() {}
 }
 
 /// "Send All Traffic Through This Tailnet": the exit node, seen from one
@@ -294,12 +333,15 @@ public struct MenuModel: Equatable {
         }
         let paused = snapshot.status.state == "down"
         let exitNodeGroups = exitNodeSection(snapshot, remembered: nil, paused: paused)?.groups ?? []
+        let reportsFallback = serviceReportsFallback(snapshot.serviceVersion)
         let profiles = snapshot.status.profiles.map { profile -> ProfileRow in
             var row = profileRow(profile, paused: paused, identity: identities[profile.id], signingIn: profile.name == signingIn,
                                  now: now, locale: locale, timeZone: timeZone)
             row.allTraffic = allTrafficItem(
                 profile, selected: snapshot.exitNodes.selected,
                 group: exitNodeGroups.first { $0.profileName == profile.name }, paused: paused)
+            row.lookUpEverything = lookUpEverythingItem(
+                profile, in: snapshot.status, paused: paused, reportsFallback: reportsFallback)
             return row
         }
         let connected = snapshot.status.profiles.filter { $0.runtimeState == "running" }.count
@@ -682,6 +724,147 @@ public struct MenuModel: Equatable {
         item.target = first.ref
         item.detail = moves ?? "Through \(first.title), this tailnet’s exit node"
         return item
+    }
+
+    /// Whether a service of this version tells the resolvers a tailnet's
+    /// admin ordered for every name (source "default") from those it names
+    /// only as a fallback (source "fallback"). The first that does is
+    /// v0.2.0-dev.96; before it both are "default" and both are used for
+    /// every name. A release ("v0.2.0") and anything higher counts as new,
+    /// with or without the "v"; what is not a version, as an old service.
+    public static func serviceReportsFallback(_ version: String?) -> Bool {
+        guard let text = version?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+              let version = AppUpdate.Version(text.hasPrefix("v") ? text : "v" + text) else { return false }
+        let release = [0, 2, 0]
+        if version.numbers != release { return release.lexicographicallyPrecedes(version.numbers) }
+        if version.suffix.isEmpty { return true }
+        guard version.suffix.count == 2, version.suffix[0] == "dev", let build = Int(version.suffix[1]) else { return false }
+        return build >= 96
+    }
+
+    /// What "Look Up Everything Through This Tailnet" shows for one
+    /// connection. The names no tailnet claims are the DNS route "."; a
+    /// connection offers it when its tailnet names resolvers for them, and
+    /// the service uses it when the admin ordered that ("default", imported
+    /// while the connection's names are in use) or when it is bound to the
+    /// connection here. reportsFallback: see serviceReportsFallback.
+    static func lookUpEverythingItem(_ profile: Profile, in status: Status, paused: Bool,
+                                     reportsFallback: Bool) -> LookUpEverythingItem {
+        func isRoot(_ route: DNSRouteBinding) -> Bool { route.domain == "." }
+        func belongs(_ route: DNSRouteBinding, to other: Profile) -> Bool {
+            route.profileID.isEmpty || other.id.isEmpty ? route.profileName == other.name : route.profileID == other.id
+        }
+        func namesInUse(_ other: Profile) -> Bool {
+            status.dnsRoutes.acceptAllProfiles.contains {
+                $0.profileID.isEmpty || other.id.isEmpty ? $0.profileName == other.name : $0.profileID == other.id
+            }
+        }
+        func offers(_ other: Profile, source: String? = nil) -> Bool {
+            other.availableDNSRoutes.contains { $0.domain == "." && (source == nil || $0.source == source) }
+        }
+        let moves = "choosing this moves it here"
+
+        var item = LookUpEverythingItem()
+        let binding = status.dnsRoutes.bindings.first(where: isRoot)
+        item.holdsBinding = binding.map { belongs($0, to: profile) } ?? false
+        item.isOn = item.holdsBinding
+        guard reportsFallback else {
+            item.detail = "Update the service to use this"
+            return item
+        }
+        if paused {
+            item.detail = "Turn on tailmix to use this"
+            return item
+        }
+        if let binding, item.holdsBinding {
+            // The choice can be taken back whether it is in effect or not.
+            item.click = .unbind
+            if binding.state == "installed" {
+                item.detail = "This tailnet’s DNS servers answer all other names"
+                return item
+            }
+            item.isWarning = true
+            switch binding.reason {
+            case "profile_unavailable":
+                item.detail = profile.enabled ? "Waiting for this connection to connect" : "Waiting: this connection is off"
+            case "dns_route_not_advertised":
+                item.detail = "Waiting: this tailnet names no DNS servers for other names"
+            default:
+                item.detail = "Waiting"
+            }
+            return item
+        }
+        let imported = status.dnsRoutes.imported.first(where: isRoot)
+        if let imported, imported.state == "installed", belongs(imported, to: profile) {
+            item.isOn = true
+            item.detail = "Set by this tailnet’s admin"
+            return item
+        }
+
+        // Not chosen. First what keeps this connection from being chosen.
+        let isTailscale = profile.kind.isEmpty || profile.kind == "tailscale"
+        if isTailscale, profile.runtimeState != "running" {
+            item.detail = profile.enabled ? "Available once this connection is connected" : "Turn this connection on to use this"
+            return item
+        }
+        guard isTailscale, offers(profile) else {
+            item.detail = "This tailnet names no DNS servers for other names, so this is not available"
+            return item
+        }
+        guard namesInUse(profile) else {
+            item.detail = profile.acceptAllDNSRoutes
+                ? "This tailnet’s names are off at this location, so this is not available"
+                : "Turn on “Use This Tailnet’s Names” to use this"
+            return item
+        }
+
+        // It can be chosen. The line says who answers other names now.
+        if let binding {
+            let other = binding.profileName.isEmpty ? "another connection" : binding.profileName
+            item.click = .move
+            if binding.state == "installed" {
+                item.detail = "Now through \(other) — \(moves)"
+            } else if binding.reason == "dns_route_not_advertised" {
+                item.detail = "Chosen for \(other), whose tailnet names no DNS servers — \(moves)"
+            } else {
+                item.detail = "Chosen for \(other), which is not connected — \(moves)"
+            }
+            return item
+        }
+        if let imported, imported.state == "installed" {
+            item.click = .move
+            item.detail = "Now through \(imported.profileName), set by its admin — \(moves)"
+            return item
+        }
+        if let imported, imported.reason == "ambiguous_route" {
+            // Two admins ordered it; the service uses neither until one is chosen.
+            let rivals = status.profiles
+                .filter { $0.name != profile.name && offers($0, source: "default") && namesInUse($0) }.map(\.name)
+            item.click = .move
+            if offers(profile, source: "default") {
+                let others = rivals.isEmpty ? "another tailnet" : listed(rivals)
+                item.detail = "Undecided between this tailnet and \(others) — choosing this settles it here"
+            } else {
+                item.detail = "Undecided between \(rivals.count < 2 ? "two tailnets" : listed(rivals)) — \(moves)"
+            }
+            return item
+        }
+        item.click = .bind
+        if let exitNode = status.dnsRoutes.automatic.first(where: { isRoot($0) && $0.state == "installed" }) {
+            // The exit node's connection answers what no route covers.
+            item.detail = belongs(exitNode, to: profile)
+                ? "Off: this tailnet answers other names while all traffic goes through it"
+                : "Off: \(exitNode.profileName), the exit node’s tailnet, answers other names"
+        } else {
+            item.detail = "Off: your network’s own DNS answers other names"
+        }
+        return item
+    }
+
+    /// "work", "work and lab", "work, lab and home".
+    static func listed(_ names: [String]) -> String {
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
     }
 
     /// The first DNS label, which is the machine name within its tailnet.

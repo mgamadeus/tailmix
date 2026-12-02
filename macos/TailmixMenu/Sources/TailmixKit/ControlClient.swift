@@ -6,11 +6,15 @@ public struct Snapshot: Equatable {
     public var exitNodes: ExitNodes
     /// nil when the daemon predates operator support.
     public var operatorInfo: Operator?
+    /// The version the running service reports, such as "v0.2.0-dev.96";
+    /// nil when it does not say.
+    public var serviceVersion: String?
 
-    public init(status: Status, exitNodes: ExitNodes, operatorInfo: Operator?) {
+    public init(status: Status, exitNodes: ExitNodes, operatorInfo: Operator?, serviceVersion: String? = nil) {
         self.status = status
         self.exitNodes = exitNodes
         self.operatorInfo = operatorInfo
+        self.serviceVersion = serviceVersion
     }
 }
 
@@ -38,6 +42,12 @@ public struct ControlClient: Sendable {
         try request("GET", "/v1/operator")
     }
 
+    /// The version of the service that answers, not of the command on disk.
+    public func serviceVersion() throws -> String {
+        let version: ServiceVersion = try request("GET", "/v1/version")
+        return version.short
+    }
+
     public func snapshot() throws -> Snapshot {
         let status = try status()
         let exitNodes = try exitNodes()
@@ -47,7 +57,14 @@ public struct ControlClient: Sendable {
         } catch let error as APIError where error.code == "unsupported" || error.code == "http_404" {
             operatorInfo = nil
         }
-        return Snapshot(status: status, exitNodes: exitNodes, operatorInfo: operatorInfo)
+        // A service that does not tell its version is treated as an old one.
+        var serviceVersion: String?
+        do {
+            serviceVersion = try self.serviceVersion()
+        } catch is APIError {
+            serviceVersion = nil
+        }
+        return Snapshot(status: status, exitNodes: exitNodes, operatorInfo: operatorInfo, serviceVersion: serviceVersion)
     }
 
     /// Turns tailmix as a whole on or off. Root and the operator may; a
@@ -78,9 +95,21 @@ public struct ControlClient: Sendable {
     }
 
     /// Takes the connection off the list; its sign-in stays on this Mac.
+    /// unbindingAllNames is for a connection that was chosen to look up
+    /// every name: the service keeps the binding of a removed connection,
+    /// where it holds the place of every other connection's resolvers and
+    /// applies again to a connection added later under the same name. So
+    /// the binding goes first, and a failure there leaves the connection.
     @discardableResult
-    public func removeProfile(_ name: String) throws -> Profile {
-        try request("DELETE", Self.profilePath(name))
+    public func removeProfile(_ name: String, unbindingAllNames: Bool = false) throws -> Profile {
+        if unbindingAllNames {
+            do {
+                try unbindAllNames(from: name)
+            } catch let error as APIError where error.code == "binding_profile_mismatch" {
+                // Another connection holds it by now; nothing of this one is left.
+            }
+        }
+        return try request("DELETE", Self.profilePath(name))
     }
 
     /// Asks for a new sign-in link; it appears in the profile's status.
@@ -103,6 +132,26 @@ public struct ControlClient: Sendable {
     /// Whether the connection uses the DNS names its tailnet offers.
     public func setUsesDNS(_ name: String, _ use: Bool) throws {
         let body = try JSONSerialization.data(withJSONObject: ["acceptAll": [name: use]])
+        let _: Ignored = try request("PATCH", "/v1/dns/routes", body: body)
+    }
+
+    /// Chooses the connection for every name no tailnet claims: binds the
+    /// DNS route "." to it, as "tailmix dns routes bind --profile <name> ."
+    /// does. The route has one owner; with replace it moves here from
+    /// another connection, without the service refuses that
+    /// (dns_route_binding_conflict).
+    public func bindAllNames(to name: String, replace: Bool) throws {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "bind": [["domain": ".", "profileName": name]], "replace": replace,
+        ] as [String: Any])
+        let _: Ignored = try request("PATCH", "/v1/dns/routes", body: body)
+    }
+
+    /// Takes that choice back. Nothing happens when no connection is
+    /// chosen; when another one is, the service refuses
+    /// (binding_profile_mismatch) and its choice stays.
+    public func unbindAllNames(from name: String) throws {
+        let body = try JSONSerialization.data(withJSONObject: ["unbind": [["domain": ".", "profileName": name]]])
         let _: Ignored = try request("PATCH", "/v1/dns/routes", body: body)
     }
 

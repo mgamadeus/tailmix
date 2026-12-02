@@ -43,6 +43,7 @@ import Testing
             case ("GET", "/v1/status"): return (200, Fixtures.status)
             case ("GET", "/v1/exit-node"): return (200, Fixtures.exitNodes)
             case ("GET", "/v1/operator"): return (200, Fixtures.operatorInfo)
+            case ("GET", "/v1/version"): return (200, Fixtures.version)
             case ("POST", "/v1/profiles/by-name/my%20work/enable"): return (200, #"{"name":"my work","enabled":true}"#)
             case ("PUT", "/v1/exit-node"): return (200, Fixtures.exitNodes)
             case ("DELETE", "/v1/exit-node"): return (403, Fixtures.permissionDenied)
@@ -56,6 +57,7 @@ import Testing
         #expect(snapshot.status.profiles.count == 3)
         #expect(snapshot.exitNodes.available.count == 2)
         #expect(snapshot.operatorInfo == Operator(uid: "501", username: "alice"))
+        #expect(snapshot.serviceVersion == "v0.2.0-dev.96")
 
         let profile = try client.setProfileConnected("my work", true)
         #expect(profile.enabled)
@@ -113,6 +115,94 @@ import Testing
         defer { server.stop() }
         let snapshot = try ControlClient(socketDirectory: server.directory, timeout: 5).snapshot()
         #expect(snapshot.operatorInfo == nil)
+        // It does not tell its version either, and counts as an old service.
+        #expect(snapshot.serviceVersion == nil)
+        #expect(!MenuModel.serviceReportsFallback(snapshot.serviceVersion))
+    }
+
+    /// The body of "PATCH /v1/dns/routes", read as the service reads it
+    /// (controlapi.PatchDNSRoutesRequest).
+    private struct DNSPatch: Decodable, Equatable {
+        struct Mutation: Decodable, Equatable {
+            var domain: String
+            var profileName: String
+        }
+        var bind: [Mutation]?
+        var unbind: [Mutation]?
+        var replace: Bool?
+    }
+
+    private func patch(_ request: FakeDaemon.Request) throws -> DNSPatch {
+        try JSONDecoder().decode(DNSPatch.self, from: request.body)
+    }
+
+    private let rootToWork = [DNSPatch.Mutation(domain: ".", profileName: "work")]
+
+    @Test func testChoosesAConnectionForEveryName() throws {
+        let server = try FakeDaemon { request in
+            request.method == "PATCH" && request.path == "/v1/dns/routes" ? (200, "{}") : (404, "404 page not found\n")
+        }
+        defer { server.stop() }
+        let client = ControlClient(socketDirectory: server.directory, timeout: 5)
+
+        try client.bindAllNames(to: "work", replace: false)
+        try client.bindAllNames(to: "work", replace: true)
+        try client.unbindAllNames(from: "work")
+
+        #expect(server.requests.map { "\($0.method) \($0.path)" } == Array(repeating: "PATCH /v1/dns/routes", count: 3))
+        #expect(server.requests.allSatisfy { $0.contentType == "application/json" })
+        #expect(try patch(server.requests[0]) == DNSPatch(bind: rootToWork, unbind: nil, replace: false))
+        #expect(try patch(server.requests[1]) == DNSPatch(bind: rootToWork, unbind: nil, replace: true))
+        #expect(try patch(server.requests[2]) == DNSPatch(bind: nil, unbind: rootToWork, replace: nil))
+    }
+
+    /// A service that answers the unbinding of "." with unbind, and the
+    /// removal of "work" with the removed profile.
+    private func serviceForRemoval(unbind: (Int, String)) throws -> FakeDaemon {
+        try FakeDaemon { request in
+            switch (request.method, request.path) {
+            case ("PATCH", "/v1/dns/routes"): return unbind
+            case ("DELETE", "/v1/profiles/by-name/work"): return (200, #"{"name":"work","enabled":false,"runtimeState":"removed"}"#)
+            default: return (404, "404 page not found\n")
+            }
+        }
+    }
+
+    @Test func testRemovingAConnectionTakesItsChoiceForEveryNameAwayFirst() throws {
+        let server = try serviceForRemoval(unbind: (200, "{}"))
+        defer { server.stop() }
+        let client = ControlClient(socketDirectory: server.directory, timeout: 5)
+
+        // Chosen for every name: the binding goes, then the connection.
+        try client.removeProfile("work", unbindingAllNames: true)
+        #expect(server.requests.map { "\($0.method) \($0.path)" } == ["PATCH /v1/dns/routes", "DELETE /v1/profiles/by-name/work"])
+        #expect(try patch(server.requests[0]) == DNSPatch(bind: nil, unbind: rootToWork, replace: nil))
+
+        // Not chosen: nothing but the removal.
+        try client.removeProfile("work")
+        #expect(server.requests.map(\.method) == ["PATCH", "DELETE", "DELETE"])
+    }
+
+    @Test func testRemovingAConnectionStopsWhenItsChoiceCannotBeTakenAway() throws {
+        // The binding stays, so the connection stays: removed, it would
+        // keep the place of every other connection's resolvers.
+        let refusing = try serviceForRemoval(unbind: (403, Fixtures.permissionDenied))
+        defer { refusing.stop() }
+        let error = try #require(throws: (any Error).self) {
+            try ControlClient(socketDirectory: refusing.directory, timeout: 5).removeProfile("work", unbindingAllNames: true)
+        }
+        #expect((error as? APIError)?.isPermissionDenied == true)
+        #expect(refusing.requests.map(\.method) == ["PATCH"])
+    }
+
+    @Test func testRemovingAConnectionGoesOnWhenAnotherOneWasChosenMeanwhile() throws {
+        // The service refuses to unbind what another connection holds; that
+        // choice is not this connection's, so nothing of it is left behind.
+        let mismatch = #"{"code":"binding_profile_mismatch","message":"DNS route \".\" is bound to profile \"home\", not \"work\""}"#
+        let server = try serviceForRemoval(unbind: (409, mismatch))
+        defer { server.stop() }
+        try ControlClient(socketDirectory: server.directory, timeout: 5).removeProfile("work", unbindingAllNames: true)
+        #expect(server.requests.map(\.method) == ["PATCH", "DELETE"])
     }
 
     @Test func testMissingSocketIsTransportError() throws {

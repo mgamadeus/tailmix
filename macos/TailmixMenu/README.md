@@ -18,7 +18,8 @@ and managing connections all happen in the app; none of it needs a terminal.
    Ten seconds after tailmix or a connection is turned on, the app asks
    whether the internet still answers; if it answered before and does not
    now, tailmix is turned off again, and off survives a restart. The same
-   check follows every install or update of the service.
+   check follows a switch of **Look Up Everything Through This Tailnet** in
+   either direction, and every install or update of the service.
 5. **A password once.** Installing and updating the service ask for the Mac's
    password. Everything else is done by the user who set tailmix up (the
    *operator*), without one.
@@ -38,10 +39,38 @@ and managing connections all happen in the app; none of it needs a terminal.
 - A connection's own menu (point at the row, or press Return on it): who is
   signed in where, this Mac's name and address in that tailnet, the number of
   devices, **Use This Tailnet’s Routes**, **Use This Tailnet’s Names**,
+  **Look Up Everything Through This Tailnet**,
   **Send All Traffic Through This Tailnet**, **Sign In Again…**,
   **Sign Out…**, **Rename…**, **Remove…**, and the location actions of a
   profile that uses location. **Turn On / Turn Off** is there again for the
   keyboard.
+- **Look Up Everything Through This Tailnet** decides who answers the names
+  that belong to no tailnet. A tailnet is asked for its own names and for
+  the domains its admin routes to it; every other name stays with the DNS
+  server of the network the Mac is in. This item hands those names to one
+  tailnet's DNS servers instead. The checkmark is the choice, the grey line
+  below says what is in effect:
+  - A tailnet that names DNS servers only as a fallback: off, `Off: your
+    network’s own DNS answers other names`. A click turns it on (`This
+    tailnet’s DNS servers answer all other names`), a second click off.
+  - A tailnet whose admin ordered its DNS servers for every name: on, and
+    not to be switched: `Set by this tailnet’s admin`.
+  - Another connection has it, by choice or by its admin's order: off, the
+    line names that connection, and a click moves it here — one connection
+    answers other names. Two tailnets whose admins both order it are used by
+    neither until one is chosen: `Undecided between this tailnet and work`.
+  - A choice whose connection is off or still connecting stays checked,
+    says `Waiting` with the reason, and can be taken back. While it waits,
+    no tailnet answers other names.
+  - Greyed out, with the reason, when it cannot be used: `This tailnet names
+    no DNS servers for other names, so this is not available` (also every
+    WireGuard connection); the tailnet's names are not in use, or are
+    switched off where the Mac is now; the connection is not connected;
+    tailmix is off; or the service is older than `v0.2.0-dev.96`, which
+    cannot tell a fallback from an order (`Update the service to use this`).
+
+  On the command line the choice is `tailmix dns routes bind --profile
+  <name> .` and `tailmix dns routes unbind .`.
 - **Send All Traffic Through This Tailnet** is the exit node, per connection:
   a click sends everything through the tailnet's exit node, a second click
   stops that. The grey line below says where the traffic goes. A tailnet with
@@ -154,7 +183,8 @@ Anyone can read tailmix's state. Changes need root, except for those made by
 one *operator* user, who manages their own connections: turning tailmix on
 and off; adding, renaming, removing, connecting and disconnecting a profile;
 starting a sign-in and signing out; choosing whether a profile's routes and
-DNS names are used; selecting the exit node; the location actions. Root-only
+DNS names are used, and which profile looks up every other name; selecting
+the exit node; the location actions. Root-only
 stay: who the operator is, updates of tailmix itself, WireGuard profiles,
 search domains, replacing all routes at once and where a profile's state
 lives on disk.
@@ -163,7 +193,11 @@ A user who is not the operator sees a notice with **Allow <you>…**, which
 runs `tailmix operator set <your uid>` behind the Mac's password prompt.
 Adding a connection while tailmix is off turns it on first, because tailmixd
 adds profiles only while it is on. Removing keeps the profile's state on
-disk, as `tailmix profiles remove` without `--purge` does.
+disk, as `tailmix profiles remove` without `--purge` does. A connection that
+was chosen to look up everything loses that choice first: tailmixd keeps
+such a binding for a profile that is gone, where it keeps every other
+tailnet's DNS servers from answering other names and applies again to a
+connection added later under the same name.
 
 ## Another Tailscale client
 

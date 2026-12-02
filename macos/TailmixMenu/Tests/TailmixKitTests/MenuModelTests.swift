@@ -233,6 +233,242 @@ import Testing
         #expect(item.detail == "gateway, this tailnet’s exit node, is offline")
     }
 
+    // "Look Up Everything Through This Tailnet", one item per connection.
+    // The sample statuses follow what the service's policy
+    // (routingpolicy.BuildDNS) reports for these states; Fixtures.dnsStatus
+    // holds one such report whole.
+
+    /// A connection that is connected and uses its tailnet's names. source
+    /// is what the tailnet names for every other name: "fallback" resolvers,
+    /// "default" ones (its admin's order), or nothing.
+    private func connection(_ id: String, _ name: String, offers source: String? = nil, enabled: Bool = true,
+                            runtimeState: String = "running", usesNames: Bool = true) -> Profile {
+        var routes = [AvailableDNSRoute(domain: "\(name).example.net", source: "magicdns"),
+                      AvailableDNSRoute(domain: "corp.example.com", source: "split-dns")]
+        if let source { routes.append(AvailableDNSRoute(domain: ".", source: source)) }
+        return Profile(id: id, name: name, enabled: enabled, runtimeState: runtimeState, acceptAllDNSRoutes: usesNames,
+                       availableDNSRoutes: runtimeState == "running" ? routes : [])
+    }
+
+    private func rootRoute(_ id: String, _ name: String, source: String = "", state: String = "installed",
+                           reason: String = "") -> DNSRouteBinding {
+        DNSRouteBinding(domain: ".", profileID: id, profileName: name, source: source, state: state, reason: reason)
+    }
+
+    /// offAtThisLocation names connections whose names the network location
+    /// switched off: the service leaves those out of acceptAllProfiles.
+    private func lookUp(_ profiles: [Profile], bindings: [DNSRouteBinding] = [], imported: [DNSRouteBinding] = [],
+                        automatic: [DNSRouteBinding] = [], offAtThisLocation: [String] = [], state: String = "up",
+                        version: String? = "v0.2.0-dev.96") -> [LookUpEverythingItem] {
+        let inUse = profiles.filter { $0.acceptAllDNSRoutes && !offAtThisLocation.contains($0.name) }
+            .map { AcceptAllProfile(profileID: $0.id, profileName: $0.name) }
+        // Other routes surround the root route, as in a real status.
+        let other = DNSRouteBinding(domain: "corp.example.com", profileID: "p1", profileName: "home", source: "split-dns")
+        let routes = DNSRoutes(acceptAllProfiles: inUse, bindings: bindings, imported: [other] + imported, automatic: automatic)
+        let snapshot = Snapshot(status: Status(state: state, profiles: profiles, dnsRoutes: routes), exitNodes: ExitNodes(),
+                                operatorInfo: Operator(uid: "501", username: "alice"), serviceVersion: version)
+        return MenuModel.build(snapshot: snapshot, error: nil, currentUID: "501", remembered: nil).profiles.map(\.lookUpEverything)
+    }
+
+    @Test func testLookUpEverythingSaysWhenTheTailnetNamesNoServers() {
+        let wireGuard = Profile(id: "p3", name: "lab", kind: "wireguard", enabled: true, runtimeState: "running")
+        let wireGuardOff = Profile(id: "p4", name: "site", kind: "wireguard", enabled: false, runtimeState: "disabled")
+        for item in lookUp([connection("p1", "home"), wireGuard, wireGuardOff]) {
+            #expect(!item.isOn)
+            #expect(!item.isEnabled)
+            #expect(item.click == .nothing)
+            #expect(item.detail == "This tailnet names no DNS servers for other names, so this is not available")
+        }
+    }
+
+    @Test func testLookUpEverythingWithAFallbackIsASwitch() {
+        let items = lookUp([connection("p1", "home"), connection("p2", "work", offers: "fallback")])
+        #expect(!items[1].isOn)
+        #expect(items[1].isEnabled)
+        #expect(items[1].click == .bind)
+        #expect(!items[1].holdsBinding)
+        #expect(!items[1].isWarning)
+        #expect(items[1].detail == "Off: your network’s own DNS answers other names")
+        #expect(!items[0].isEnabled)
+
+        // With an exit node on, its tailnet answers the names no route covers.
+        let exitNode = DNSRouteBinding(domain: ".", profileID: "p1", profileName: "home", source: "exit-node",
+                                       state: "installed", reason: "partially_overridden")
+        let behindExitNode = lookUp([connection("p1", "home"), connection("p2", "work", offers: "fallback")], automatic: [exitNode])[1]
+        #expect(behindExitNode.click == .bind)
+        #expect(behindExitNode.detail == "Off: home, the exit node’s tailnet, answers other names")
+        let itself = lookUp([connection("p1", "home", offers: "fallback")], automatic: [exitNode])[0]
+        #expect(itself.click == .bind)
+        #expect(itself.detail == "Off: this tailnet answers other names while all traffic goes through it")
+    }
+
+    @Test func testLookUpEverythingThatIsOnCanBeTurnedOff() {
+        let items = lookUp([connection("p1", "home"), connection("p2", "work", offers: "fallback")],
+                           bindings: [rootRoute("p2", "work", source: "fallback")])
+        #expect(items[1].isOn)
+        #expect(items[1].isEnabled)
+        #expect(items[1].click == .unbind)
+        #expect(items[1].holdsBinding)
+        #expect(!items[1].isWarning)
+        #expect(items[1].detail == "This tailnet’s DNS servers answer all other names")
+        #expect(!items[0].isOn)
+        #expect(!items[0].holdsBinding)
+    }
+
+    @Test func testLookUpEverythingThatWaitsSaysWhyAndCanStillBeTurnedOff() {
+        // The connection it was chosen for is switched off.
+        let waiting = [rootRoute("p2", "work", state: "waiting", reason: "profile_unavailable")]
+        let off = lookUp([connection("p1", "home", offers: "fallback"),
+                          connection("p2", "work", enabled: false, runtimeState: "disabled")], bindings: waiting)
+        #expect(off[1].isOn)
+        #expect(off[1].click == .unbind)
+        #expect(off[1].isWarning)
+        #expect(off[1].detail == "Waiting: this connection is off")
+        // The choice keeps its place: the other connection says who holds it.
+        #expect(!off[0].isOn)
+        #expect(off[0].click == .move)
+        #expect(off[0].detail == "Chosen for work, which is not connected — choosing this moves it here")
+
+        let connecting = lookUp([connection("p2", "work", runtimeState: "starting")], bindings: waiting)[0]
+        #expect(connecting.isOn)
+        #expect(connecting.click == .unbind)
+        #expect(connecting.detail == "Waiting for this connection to connect")
+
+        // Chosen for a tailnet that names no servers for other names.
+        let nothingOffered = [rootRoute("p2", "work", state: "waiting", reason: "dns_route_not_advertised")]
+        let unserved = lookUp([connection("p1", "home", offers: "fallback"), connection("p2", "work")], bindings: nothingOffered)
+        #expect(unserved[1].isOn)
+        #expect(unserved[1].click == .unbind)
+        #expect(unserved[1].isWarning)
+        #expect(unserved[1].detail == "Waiting: this tailnet names no DNS servers for other names")
+        #expect(unserved[0].click == .move)
+        #expect(unserved[0].detail == "Chosen for work, whose tailnet names no DNS servers — choosing this moves it here")
+    }
+
+    @Test func testLookUpEverythingOrderedByTheAdminIsOnAndFixed() {
+        let items = lookUp([connection("p1", "home", offers: "fallback"), connection("p2", "work", offers: "default")],
+                           imported: [rootRoute("p2", "work", source: "default")])
+        #expect(items[1].isOn)
+        #expect(!items[1].isEnabled)
+        #expect(items[1].click == .nothing)
+        #expect(!items[1].holdsBinding)
+        #expect(items[1].detail == "Set by this tailnet’s admin")
+        // The other tailnet's fallback can still be chosen over it.
+        #expect(!items[0].isOn)
+        #expect(items[0].click == .move)
+        #expect(items[0].detail == "Now through work, set by its admin — choosing this moves it here")
+    }
+
+    @Test func testLookUpEverythingHeldByAnotherConnectionCanBeMoved() {
+        // "home" was chosen; the order of work's admin stands back.
+        let items = lookUp([connection("p1", "home", offers: "fallback"), connection("p2", "work", offers: "default")],
+                           bindings: [rootRoute("p1", "home", source: "fallback")],
+                           imported: [rootRoute("p2", "work", source: "default", state: "overridden", reason: "explicit_override")])
+        #expect(items[0].isOn)
+        #expect(items[0].click == .unbind)
+        #expect(!items[1].isOn)
+        #expect(items[1].isEnabled)
+        #expect(items[1].click == .move)
+        #expect(!items[1].holdsBinding)
+        #expect(items[1].detail == "Now through home — choosing this moves it here")
+    }
+
+    @Test func testLookUpEverythingOrderedByTwoAdminsIsUsedByNeither() {
+        let undecided = [rootRoute("", "", state: "waiting", reason: "ambiguous_route")]
+        let items = lookUp([connection("p1", "home", offers: "default"), connection("p2", "work", offers: "default"),
+                            connection("p3", "lab", offers: "fallback")], imported: undecided)
+        #expect(items.map(\.isOn) == [false, false, false])
+        #expect(items.map(\.click) == [.move, .move, .move])
+        #expect(items[0].detail == "Undecided between this tailnet and work — choosing this settles it here")
+        #expect(items[1].detail == "Undecided between this tailnet and home — choosing this settles it here")
+        #expect(items[2].detail == "Undecided between home and work — choosing this moves it here")
+    }
+
+    @Test func testLookUpEverythingNeedsTheTailnetsNames() {
+        let unused = lookUp([connection("p2", "work", offers: "fallback", usesNames: false)])[0]
+        #expect(!unused.isOn)
+        #expect(!unused.isEnabled)
+        #expect(unused.detail == "Turn on “Use This Tailnet’s Names” to use this")
+
+        // Names that are in use, but switched off where this Mac is now.
+        let atHome = lookUp([connection("p2", "work", offers: "default")], offAtThisLocation: ["work"])[0]
+        #expect(!atHome.isOn)
+        #expect(!atHome.isEnabled)
+        #expect(atHome.detail == "This tailnet’s names are off at this location, so this is not available")
+
+        // A choice does not depend on the names: the service keeps a binding
+        // in effect without them, so the item shows it and lets it go.
+        let chosenBefore = lookUp([connection("p2", "work", offers: "fallback", usesNames: false)],
+                                  bindings: [rootRoute("p2", "work", source: "fallback")])[0]
+        #expect(chosenBefore.isOn)
+        #expect(chosenBefore.click == .unbind)
+        #expect(chosenBefore.detail == "This tailnet’s DNS servers answer all other names")
+    }
+
+    @Test func testLookUpEverythingNeedsARunningConnection() {
+        let items = lookUp([connection("p1", "home", enabled: false, runtimeState: "disabled"),
+                            connection("p2", "work", runtimeState: "starting")])
+        #expect(!items[0].isEnabled)
+        #expect(items[0].detail == "Turn this connection on to use this")
+        #expect(!items[1].isEnabled)
+        #expect(items[1].detail == "Available once this connection is connected")
+
+        // tailmix is off: no connection reports anything, a choice waits.
+        let paused = lookUp([connection("p1", "home", runtimeState: "down"), connection("p2", "work", runtimeState: "down")],
+                            bindings: [rootRoute("p2", "work", state: "waiting", reason: "profile_unavailable")], state: "down")
+        #expect(paused.map(\.isEnabled) == [false, false])
+        #expect(paused.map(\.isOn) == [false, true])
+        #expect(paused.map(\.detail) == ["Turn on tailmix to use this", "Turn on tailmix to use this"])
+    }
+
+    @Test func testLookUpEverythingNeedsAServiceThatReportsFallbacks() {
+        // An older service calls a fallback "default" and imports it: the
+        // item cannot tell it from an admin's order.
+        let profiles = [connection("p1", "home"), connection("p2", "work", offers: "default")]
+        let imported = [rootRoute("p2", "work", source: "default")]
+        for version in ["v0.2.0-dev.95", nil] {
+            let item = lookUp(profiles, imported: imported, version: version)[1]
+            #expect(!item.isOn)
+            #expect(!item.isEnabled)
+            #expect(item.detail == "Update the service to use this")
+        }
+        // A choice made on the command line still shows.
+        let bound = lookUp(profiles, bindings: [rootRoute("p2", "work", source: "default")], version: "v0.2.0-dev.95")[1]
+        #expect(bound.isOn)
+        #expect(bound.holdsBinding)
+        #expect(!bound.isEnabled)
+        #expect(bound.detail == "Update the service to use this")
+    }
+
+    @Test(arguments: ["v0.2.0-dev.96", "0.2.0-dev.96", "v0.2.0-dev.101", "v0.2.0-dev.20261201", "v0.2.0", "0.2.0", "v0.2.1-dev.1",
+                      "v0.3.0-alpha.2", "v1.0.0", " v0.2.0-dev.96\n", "v0.2.0-dev.96+build.5"])
+    func testServiceReportsFallbackFrom(_ version: String) {
+        #expect(MenuModel.serviceReportsFallback(version))
+    }
+
+    @Test(arguments: ["v0.2.0-dev.95", "0.2.0-dev.9", "v0.2.0-dev.82", "v0.1.22", "v0.2.0-alpha.200", "v0.2.0-dev", "v0.2.0-dev.ERR-BuildInfo",
+                      "v0.2.0-dev.96.1", "v0.2", "tailmix v0.2.0", "dev", ""])
+    func testServiceDoesNotReportFallbackFrom(_ version: String) {
+        #expect(!MenuModel.serviceReportsFallback(version))
+    }
+
+    @Test func testServiceWithoutAVersionCountsAsOld() {
+        #expect(!MenuModel.serviceReportsFallback(nil))
+    }
+
+    @Test func testLookUpEverythingFromADecodedStatus() throws {
+        let status = try JSONDecoder().decode(Status.self, from: Data(Fixtures.dnsStatus.utf8))
+        let snapshot = Snapshot(status: status, exitNodes: ExitNodes(), operatorInfo: nil, serviceVersion: "v0.2.0-dev.96")
+        let items = MenuModel.build(snapshot: snapshot, error: nil, currentUID: "501", remembered: nil).profiles.map(\.lookUpEverything)
+        #expect(items[0].isOn)
+        #expect(items[0].holdsBinding)
+        #expect(items[0].click == .unbind)
+        #expect(items[0].detail == "This tailnet’s DNS servers answer all other names")
+        #expect(!items[1].isOn)
+        #expect(items[1].click == .move)
+        #expect(items[1].detail == "Now through home — choosing this moves it here")
+    }
+
     @Test func testSelectedExitNodeWaiting() {
         let nodes = ExitNodes(selected: SelectedExitNode(profileID: "p2", profileName: "work", nodeID: "n3", dnsName: "", state: "waiting", reason: "profile_unavailable"))
         let model = MenuModel.build(snapshot: snapshot(profiles: [home, work], exitNodes: nodes), error: nil, currentUID: "501", remembered: nil)
