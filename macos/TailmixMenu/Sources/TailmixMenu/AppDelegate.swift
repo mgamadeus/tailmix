@@ -1865,15 +1865,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// Installs, repairs or updates the service the app carries, whichever
     /// this Mac needs. The notice or window that leads here has said what
     /// happens; the only question left is the Mac's own password prompt.
+    ///
+    /// A service that is installed starts every connection again and may
+    /// route and resolve differently from the one before, so the internet
+    /// is asked before and again after, as for turning tailmix on.
     private func installService(evenIfFine: Bool = false) {
-        guard let script = ServiceInstaller.installScript(resources: Bundle.main.resourceURL) else { return }
-        if serviceNeed == .none && !evenIfFine { return }
-        afterMenuCloses {
-            self.runAsAdministrator(ServiceInstaller.installCommand(script: script, uid: getuid()),
-                                    failureTitle: "Could not install the tailmix service")
+        guard !busy, let script = ServiceInstaller.installScript(resources: Bundle.main.resourceURL) else { return }
+        let need = serviceNeed
+        if need == .none && !evenIfFine { return }
+        let description: String
+        switch need {
+        case .update: description = "update the background service"
+        case .repair: description = "repair the background service"
+        case .install, .none: description = "install the background service"
+        }
+        let install: @MainActor (Bool?) -> Void = { reachableBefore in
+            self.busy = false
+            let installed = self.runAsAdministrator(ServiceInstaller.installCommand(script: script, uid: getuid()),
+                                                    failureTitle: "Could not install the tailmix service")
             self.installedServiceVersion = self.readInstalledServiceVersion()
             self.refreshNow()
             self.rebuildMenu()
+            if installed, let reachableBefore {
+                if reachableBefore { self.answeredBeforeChangeAt = Date() }
+                self.scheduleSafetyCheck(reachableBefore: reachableBefore, after: description)
+            }
+        }
+        guard UserDefaults.standard.bool(forKey: Self.safetyCheckKey) else {
+            afterMenuCloses { install(nil) }
+            return
+        }
+        // Asking takes up to four seconds when nothing answers; the
+        // password prompt comes after it.
+        busy = true
+        afterMenuCloses {
+            self.rebuildMenu()
+            Connectivity.probe { reachable in
+                self.afterMenuCloses { install(reachable) }
+            }
         }
     }
 
@@ -1918,17 +1947,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     /// Runs a tailmix command behind the administrator prompt, then shows the
-    /// new state. A cancelled prompt (-128) is not an error.
-    private func runAsAdministrator(_ command: String, failureTitle: String) {
+    /// new state. A cancelled prompt (-128) is not an error. Says whether
+    /// the command ran through.
+    @discardableResult
+    private func runAsAdministrator(_ command: String, failureTitle: String) -> Bool {
         var errorInfo: NSDictionary?
         NSApp.activate(ignoringOtherApps: true)
-        NSAppleScript(source: ConnectionAdmin.appleScript(for: command))?.executeAndReturnError(&errorInfo)
+        let script = NSAppleScript(source: ConnectionAdmin.appleScript(for: command))
+        script?.executeAndReturnError(&errorInfo)
         if let errorInfo, (errorInfo[NSAppleScript.errorNumber] as? Int) != -128 {
             let message = errorInfo[NSAppleScript.errorMessage] as? String ?? "unknown error"
             showError(failureTitle, TransportError(message))
         }
         refreshNow()
         rebuildMenu()
+        return script != nil && errorInfo == nil
     }
 
     private func confirm(_ title: String, _ information: String, confirmTitle: String) -> Bool {

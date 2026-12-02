@@ -17,7 +17,8 @@ and managing connections all happen in the app; none of it needs a terminal.
    another connected Tailscale client and turns itself off when one connects.
    Ten seconds after tailmix or a connection is turned on, the app asks
    whether the internet still answers; if it answered before and does not
-   now, tailmix is turned off again, and off survives a restart.
+   now, tailmix is turned off again, and off survives a restart. The same
+   check follows every install or update of the service.
 5. **A password once.** Installing and updating the service ask for the Mac's
    password. Everything else is done by the user who set tailmix up (the
    *operator*), without one.
@@ -126,7 +127,10 @@ window installs it; later a notice at the top of the menu offers **Repair
 Service** when the service does not answer and **Update Service** when it
 runs another version than the app carries. Each asks for the Mac's password.
 A first install starts turned off and makes the user the operator; an update
-keeps connections, settings and operator.
+keeps connections, settings and operator. Each is followed by the check of
+rule 4: the internet is asked before the password prompt, which can take up
+to four seconds when nothing answers, and again ten seconds after the
+install.
 
 ## Updates
 
