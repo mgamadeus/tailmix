@@ -164,6 +164,34 @@ type Profiles struct {
 	Profiles []Profile `json:"profiles"`
 }
 
+// Device is another device in a profile's tailnet, as this host reaches it.
+type Device struct {
+	NodeID string `json:"nodeId"`
+	// DNSName is the device's full name in its tailnet without a trailing
+	// dot. Name is its first label, or the node ID of a device without a
+	// DNS name.
+	DNSName string `json:"dnsName,omitempty"`
+	Name    string `json:"name"`
+	// Addresses are the effective addresses this host reaches the device at,
+	// the ones tailmix's DNS answers its name with: IPv4 before IPv6. They
+	// are not the device's addresses inside its tailnet.
+	Addresses []netip.Addr `json:"addresses,omitempty"`
+	// AddressState is "assigned", or "waiting" for a device that has no
+	// effective address yet. Addresses is empty while it waits.
+	AddressState string `json:"addressState"`
+	Online       bool   `json:"online"`
+	// ExitNodeOption reports whether the device offers itself as an exit node.
+	ExitNodeOption bool `json:"exitNodeOption"`
+}
+
+// ProfileDevices lists the other devices in one profile's tailnet, sorted by
+// name. It is empty for a profile that is not running.
+type ProfileDevices struct {
+	ProfileID   string   `json:"profileId"`
+	ProfileName string   `json:"profileName"`
+	Devices     []Device `json:"devices"`
+}
+
 // Status is a daemon-wide snapshot of active profiles and the policy selected
 // from them. Available-but-unselected routes and exit nodes remain available
 // through their dedicated list endpoints.

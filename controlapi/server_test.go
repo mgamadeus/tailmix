@@ -616,3 +616,94 @@ func TestClientLocationMethods(t *testing.T) {
 		t.Fatalf("unsupported error = %v", err)
 	}
 }
+
+type devicesBackend struct {
+	recordingBackend
+	name string
+}
+
+func (b *devicesBackend) ProfileDevices(_ context.Context, name string) (ProfileDevices, error) {
+	b.name = name
+	if name == "gone" {
+		return ProfileDevices{}, NewError("profile_not_found", "profile %q not found", name)
+	}
+	return ProfileDevices{
+		ProfileID: "p_work", ProfileName: name,
+		Devices: []Device{
+			{
+				NodeID: "n1", DNSName: "build.work.example", Name: "build", AddressState: "assigned", Online: true,
+				Addresses: []netip.Addr{netip.MustParseAddr("100.127.0.2"), netip.MustParseAddr("fd6d:6e65:7400::2")},
+			},
+			{NodeID: "n2", DNSName: "gateway.work.example", Name: "gateway", AddressState: "waiting", ExitNodeOption: true},
+		},
+	}, nil
+}
+
+func TestHandlerListsProfileDevices(t *testing.T) {
+	backend := &devicesBackend{}
+	handler := Handler(backend)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/profiles/by-name/my%20work/devices", nil))
+	if response.Code != http.StatusOK || backend.name != "my work" {
+		t.Fatalf("status = %d, name = %q, body = %s", response.Code, backend.name, response.Body.String())
+	}
+	const want = `{"profileId":"p_work","profileName":"my work","devices":[` +
+		`{"nodeId":"n1","dnsName":"build.work.example","name":"build","addresses":["100.127.0.2","fd6d:6e65:7400::2"],` +
+		`"addressState":"assigned","online":true,"exitNodeOption":false},` +
+		`{"nodeId":"n2","dnsName":"gateway.work.example","name":"gateway",` +
+		`"addressState":"waiting","online":false,"exitNodeOption":true}]}`
+	if got := strings.TrimSpace(response.Body.String()); got != want {
+		t.Fatalf("body = %s\nwant   %s", got, want)
+	}
+
+	// It is a read: no other method reaches the backend.
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		backend.name = ""
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(method, "/v1/profiles/by-name/work/devices", nil))
+		if response.Code == http.StatusOK || backend.name != "" {
+			t.Fatalf("%s: status = %d, backend called for %q", method, response.Code, backend.name)
+		}
+	}
+
+	missing := httptest.NewRecorder()
+	handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/v1/profiles/by-name/gone/devices", nil))
+	var apiErr Error
+	if err := json.NewDecoder(missing.Body).Decode(&apiErr); err != nil {
+		t.Fatal(err)
+	}
+	if missing.Code != http.StatusNotFound || apiErr.Code != "profile_not_found" {
+		t.Fatalf("missing profile = %d %+v", missing.Code, apiErr)
+	}
+
+	unsupported := httptest.NewRecorder()
+	Handler(&recordingBackend{}).ServeHTTP(unsupported, httptest.NewRequest(http.MethodGet, "/v1/profiles/by-name/work/devices", nil))
+	if err := json.NewDecoder(unsupported.Body).Decode(&apiErr); err != nil {
+		t.Fatal(err)
+	}
+	if unsupported.Code != http.StatusBadRequest || apiErr.Code != "unsupported" {
+		t.Fatalf("unsupported = %d %+v", unsupported.Code, apiErr)
+	}
+}
+
+func TestClientProfileDevices(t *testing.T) {
+	backend := &devicesBackend{}
+	client := &Client{http: &http.Client{Transport: handlerTransport{Handler(backend)}}}
+	got, err := client.ProfileDevices(context.Background(), "my work")
+	if err != nil || backend.name != "my work" || got.ProfileName != "my work" || len(got.Devices) != 2 {
+		t.Fatalf("ProfileDevices = %+v, %v; backend name = %q", got, err, backend.name)
+	}
+	if first := got.Devices[0]; first.Name != "build" || len(first.Addresses) != 2 ||
+		first.Addresses[0] != netip.MustParseAddr("100.127.0.2") || !first.Online {
+		t.Fatalf("first device = %+v", first)
+	}
+	if second := got.Devices[1]; second.AddressState != "waiting" || len(second.Addresses) != 0 || !second.ExitNodeOption {
+		t.Fatalf("second device = %+v", second)
+	}
+
+	_, err = client.ProfileDevices(context.Background(), "gone")
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "profile_not_found" {
+		t.Fatalf("missing profile error = %v", err)
+	}
+}

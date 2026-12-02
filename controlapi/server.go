@@ -77,6 +77,12 @@ type LocationBackend interface {
 	ClearLocationOverride(ctx context.Context, name string) (Profile, error)
 }
 
+// DevicesBackend is implemented by daemons that list the other devices in a
+// profile's tailnet. It is a read, open to whoever may read the status.
+type DevicesBackend interface {
+	ProfileDevices(ctx context.Context, name string) (ProfileDevices, error)
+}
+
 // OperatorRoutes returns a handler whose registered patterns are exactly the
 // mutations a configured operator may perform. The operator is the user root
 // named to run tailmix day to day, so it manages its own connections:
@@ -235,6 +241,20 @@ func Handler(backend Backend) http.Handler {
 			return
 		}
 		result, backendErr := backend.PatchProfile(r.Context(), name, request)
+		writeResult(w, result, backendErr)
+	})
+	mux.HandleFunc("GET /v1/profiles/by-name/{name}/devices", func(w http.ResponseWriter, r *http.Request) {
+		devices, ok := backend.(DevicesBackend)
+		if !ok {
+			writeResult(w, nil, NewError("unsupported", "this daemon does not list a profile's devices"))
+			return
+		}
+		name, err := url.PathUnescape(r.PathValue("name"))
+		if err != nil {
+			writeResult(w, nil, NewError("invalid_request", "invalid escaped profile name"))
+			return
+		}
+		result, backendErr := devices.ProfileDevices(r.Context(), name)
 		writeResult(w, result, backendErr)
 	})
 	for _, action := range []string{"enable", "disable", "restart", "login", "logout"} {

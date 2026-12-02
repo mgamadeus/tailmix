@@ -98,6 +98,15 @@ func TestAuthorizeMutations(t *testing.T) {
 			wantCalled: true,
 		},
 		{
+			name:       "anyone reads a profile's devices",
+			method:     http.MethodGet,
+			path:       "/v1/profiles/by-name/work/devices",
+			uid:        "502",
+			operator:   "501",
+			wantStatus: http.StatusNoContent,
+			wantCalled: true,
+		},
+		{
 			name:       "root mutation",
 			method:     http.MethodPatch,
 			uid:        "0",

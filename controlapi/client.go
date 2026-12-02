@@ -255,6 +255,13 @@ func wireGuardProfilePath(name string) string {
 	return "/v1/wireguard/by-name/" + url.PathEscape(name)
 }
 
+// ProfileDevices lists the other devices in the named profile's tailnet.
+func (c *Client) ProfileDevices(ctx context.Context, name string) (ProfileDevices, error) {
+	var out ProfileDevices
+	err := c.do(ctx, http.MethodGet, profilePath(name)+"/devices", nil, &out)
+	return out, err
+}
+
 func (c *Client) SetProfileLocation(ctx context.Context, name string, request SetLocationRequest) (Profile, error) {
 	var out Profile
 	err := c.do(ctx, http.MethodPut, profilePath(name)+"/location", request, &out)

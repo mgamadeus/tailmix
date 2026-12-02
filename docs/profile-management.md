@@ -736,6 +736,16 @@ checks every three seconds and turns itself off when another client
 connects; status then carries `offReason: "other_client"` until it is turned
 on again.
 
+`GET /v1/profiles/by-name/{name}/devices` lists the other devices in a
+profile's tailnet, sorted by name: the full DNS name and its first label,
+whether the device is online, whether it offers itself as an exit node, and
+the effective addresses this host reaches it at (`addresses`, IPv4 before
+IPv6) — the ones tailmix's DNS answers the name with, not the device's
+addresses inside its tailnet. A device that has no effective address yet has
+`addressState: "waiting"` and no `addresses`; otherwise the state is
+`"assigned"`. The list is empty for a profile that is not running. It is a
+read, so it needs no root.
+
 ### Endpoints
 
 ```text
@@ -748,6 +758,7 @@ DELETE /v1/operator
 GET    /v1/profiles
 POST   /v1/profiles
 GET    /v1/profiles/by-name/{escaped-profile-name}
+GET    /v1/profiles/by-name/{escaped-profile-name}/devices
 PATCH  /v1/profiles/by-name/{escaped-profile-name}
 POST   /v1/profiles/by-name/{escaped-profile-name}/enable
 POST   /v1/profiles/by-name/{escaped-profile-name}/disable
