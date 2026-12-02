@@ -365,7 +365,8 @@ As of 2026-12-02, all on one Mac (Apple silicon, macOS 27.2.1).
 | Add Connection with an own login server, sign-in in the browser | by a person, against a Headscale server |
 | Two tailnets connected at the same time | by a person; both rows connected, names of the second resolve through tailmix |
 | "Update Service" from the menu (the built-in installer through the administrator prompt) | by a person, with the ad hoc build |
-| The released build starts and stays up | started for seconds beside the installed app |
+| The released build, installed and in use | 2026-12-02: `v0.2.0-dev.110` downloaded from the release page (checksum compared), put into `/Applications` in the place of an ad hoc build and started; it reads the running service, says it can replace itself and looks for updates |
+| The administrator prompt and the service install **in the notarised build** (hardened runtime) | 2026-12-02, by a person: "Update Service" in the released app took the password and installed the service of the same version; connections, names and the device list answered afterwards |
 | The update: decision logic, signature check on real apps, the whole way in a temporary folder | unit tests, and the runs described above |
 | The service's guards and the operator's rights | Go tests and a test service |
 | The per-zone DNS mode with a released service, before any new code ran | 2026-12-02, with the recorder: 4½ minutes, no name failed that did not fail before; back with one command ([dns-default-route-plan.md](dns-default-route-plan.md) › "What the test showed") |
@@ -375,7 +376,6 @@ As of 2026-12-02, all on one Mac (Apple silicon, macOS 27.2.1).
 | Not tried by anyone | |
 |---|---|
 | The first-start window on a Mac without the service | |
-| The administrator prompt and the service install **in the notarised build** (hardened runtime) | a throwaway program showed only that `do shell script` without the administrator option works under the hardened runtime |
 | A second Mac; an Intel Mac; macOS 13 to 26; a user without administrator rights | |
 | The Gatekeeper dialog of a download in a browser | |
 | The click on "Update tailmix" in the real menu; the replacement inside `/Applications` | the test copy lay in a temporary folder and was patched to act as if clicked |
@@ -406,8 +406,10 @@ As of 2026-12-02, all on one Mac (Apple silicon, macOS 27.2.1).
   sets the choice. On that Mac the item was read as text in the real menu; nobody has clicked it.
 - **The device's name in a tailnet follows the system's host name at the service's start.** tailmix sets none.
   On a Mac without a fixed host name (`scutil --get HostName`: not set) the system's name depends on the network
-  it is in, so a restart of the service can rename the device in every tailnet: seen 2026-12-02, the old name
-  stopped resolving for the other devices. `tailmix ts -p <profile> set --hostname <name>` pins it for one
+  it is in, so a restart of the service can rename the device in every tailnet: seen twice on 2026-12-02 — at one
+  restart the name became the Mac's local host name, at the next, in another network (`hostname`: `Mac.localdomain`),
+  it became `mac` again; each time the name before stopped resolving for the other devices. The Mac's local host
+  name (`scutil --get LocalHostName`) did not change. `tailmix ts -p <profile> set --hostname <name>` pins it for one
   connection (named by the service's own error text; not tried here). A fixed name set by tailmix is not built.
 - The list under **Devices** and the grey lines under a connection's actions are built on the branch and covered
   by tests of the service's answer and of what the menu holds; on one Mac they were read as text in the real menu
