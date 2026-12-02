@@ -379,6 +379,9 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
 - Release builds run on one Mac, by hand; nothing builds on GitHub. The certificate's key exists on that Mac only.
 - There is no app for Windows or Linux.
 - `scripts/install_test.sh` fails on macOS (it expects Linux paths).
+- An exit node — all traffic through one connection — has not been used from this fork: no tailnet at hand offers
+  one. The service's and the app's tests cover choosing one, its routes and its lookups;
+  [dns-default-route-plan.md](dns-default-route-plan.md) says what is added and how it can be tried.
 - A tailnet's fallback resolvers become the resolver for every name on the Mac ("How one Mac is in several
   tailnets"). The fix is planned and reviewed, not built: [dns-default-route-plan.md](dns-default-route-plan.md) —
   a fallback is no longer imported, an override still is, and one menu item per connection sets the choice. The

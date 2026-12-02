@@ -32,6 +32,9 @@ client. Whoever wants the tailnet's resolvers for everything switches that on (b
 
 - **An override that a tailnet's admin ordered is honoured** (the fork's owner, 2026-12-02). tailmix keeps importing
   it; this plan changes only the fallback.
+- **tailmix supports sending all traffic through a connection — the exit node — although none of the owner's
+  tailnets gets one** (the fork's owner, 2026-12-02). The function stays, gets its item per connection, and is
+  checked without a real exit node ("All traffic through a connection").
 
 ## The goal
 
@@ -122,9 +125,10 @@ connection" — for a stay in a country where that is wanted.
 | | |
 |---|---|
 | What that is | an exit node: a device in the tailnet through which the Mac's traffic leaves into the internet. The service, the command line (`tailmix exit-node`) and the app (the row "Exit Node") have it; one exit node for the whole Mac, chosen by hand |
-| What it needs | a device in that tailnet that offers itself as an exit node, approved by the tailnet's policy. A connection alone leads nowhere. On the Mac above neither tailnet offers one (`tailmix exit-node list`: none, read 2026-12-02) |
+| What it needs | a device in that tailnet that offers itself as an exit node, approved by the tailnet's policy. A connection alone leads nowhere. On the Mac above neither tailnet offers one (`tailmix exit-node list`: none, read 2026-12-02), and none is planned there ("Decided") — the function is for a tailnet that has one |
 | Lookups | follow the exit node's connection (the table above). Today another connection's fallback displaces them: by the code they would then be asked from the Mac itself, past the exit node — not tried. The first row of the table above fixes that, so this plan comes before an exit node is relied on |
 | Added to the app | in a connection's menu: "Send All Traffic Through This Tailnet", shown when the connection offers an exit node — a switch when it offers one, a choice when it offers several; the item of every other connection says which one holds it. It uses the call the "Exit Node" row uses; that row stays |
+| How it is checked without one | what exists: the service's tests for choosing one (`TestExitNodePreferenceReconciliationSelectsOnlyOneProfile`), for the routes it installs (`TestTUNPlanInstallsSelectedExitNodeDefaults`) and for its lookups (`TestExitNodeAddsAutomaticEffectiveProfileDNSDefault`), the command line's, and the app's for the list and the remembered choice. New: the rows of "The exit node" above, and the item per connection from sample statuses. The Mac's real traffic through an exit node can be tried only with a tailnet that has one — a throwaway one made of the test login server and a second node that offers itself (step 8); until then it is untried in this fork, and `docs/fork.md` says so |
 | Not known | whether a tailnet connection gets through in a network that hinders such connections (a relay over HTTPS exists for that; not tried) |
 
 ### What else changes when the route for every name goes
@@ -170,7 +174,7 @@ lookups while it was on. Five things the review found in it, independent of the 
 | **6b** | The new build on that one Mac, **before it is published** — a release reaches every installed app within a day. The installed app copied aside first; then the new app and "Update Service", with the recorder | the same Mac, on their word |
 | **6c** | The release, only after 6b was good | — |
 | 7 | An override, a fallback, both, and two tailnets, without a real tailnet: Tailscale's own test login server (`tailscale.com/tstest/integration/testcontrol`, in the module cache; it hands a node any DNS settings and asks for no sign-in). In-process for step 2, and behind a test service on its own socket for the list output and the app's item. Whether this repository's copy of `tsnet` joins it is one trial run, not made yet | new test; the test service of `docs/fork.md` |
-| 8 | Optional, if a macOS virtual machine is at hand: the same in tunnel mode there — the real files, a killed service, a restart; and a script that writes a few hundred files of the same shape, to see what macOS does with them without tailmix | — |
+| 8 | Optional, if a macOS virtual machine is at hand: the same in tunnel mode there — the real files, a killed service, a restart; a second node that offers itself as an exit node, for real traffic and lookups through it; and a script that writes a few hundred files of the same shape, to see what macOS does with them without tailmix | — |
 
 **The recorder** is `scripts/dns-recorder.py` (read-only, every few seconds, every sample with its clock time;
 its output holds the names of the tailnets and stays out of the repository). It asks through the system's own
