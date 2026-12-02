@@ -380,8 +380,9 @@ As of 2026-12-01, all on one Mac (Apple silicon, macOS 27.2.1).
 - There is no app for Windows or Linux.
 - `scripts/install_test.sh` fails on macOS (it expects Linux paths).
 - A tailnet's fallback resolvers become the resolver for every name on the Mac ("How one Mac is in several
-  tailnets"). What a fix would do: make the route for every name only from an override, or make it a choice per
-  connection, so that a tailnet is asked for its own zones and nothing else.
+  tailnets"). The fix is planned and reviewed, not built: [dns-default-route-plan.md](dns-default-route-plan.md) —
+  a fallback is no longer imported, an override still is, and one menu item per connection sets the choice. The
+  plan also says how the per-zone mode can be watched on a Mac before any new code runs there, and the way back.
 - GitHub shows the default branch, `main`: the fork's front page is upstream's README without the app. The main
   README on `app` says at its top what the fork adds; below that it is upstream's and describes the command line
   and upstream's installer, which installs upstream's release without the app.

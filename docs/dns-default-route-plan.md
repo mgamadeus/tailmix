@@ -1,0 +1,283 @@
+# Plan: a tailnet answers its own names, not every name
+
+Status: **plan after review**, 2026-12-02 — challenged by three independent reviewers (two Claude models and one
+model of another vendor), every finding checked at the code or on the Mac before it was taken in ("What the review
+changed" at the end). **Nothing of it is built, and nothing was changed on any Mac.** Times are UTC. Tailscale's
+behaviour is read from the version this repository builds against, `tailscale.com v1.104.7`.
+
+## The problem
+
+On a Mac with a connection whose names are in use, every DNS lookup can end up going through tailmix, although
+no tailnet asked for that.
+
+| Fact | Source |
+|---|---|
+| A tailnet's login server sends up to three kinds of DNS settings: its own names (MagicDNS suffix), routed zones (split DNS: a domain and the resolver inside the tailnet, plus reverse-lookup zones), and resolvers for every other name — as an order (`DNS.Resolvers`, "override local DNS") or as a fallback (`DNS.FallbackResolvers`) | Tailscale's netmap |
+| Tailscale's own client makes an override the resolver for every name. It uses a fallback **only** while an exit node is selected that cannot answer DNS itself; otherwise other names stay with the system | `ipn/ipnlocal/node_backend.go`, `dnsConfigForNetmap` (the `switch` after "Set FallbackResolvers as the default resolvers in the scenarios that can't handle a purely split-DNS config") |
+| tailmix builds a route for every name, `.` with source `default`, from the override resolvers **and, when there are none, from the fallback resolvers** — always, not only with an exit node | `profile/tsnetengine.go:299` (upstream commit `711821a`). Upstream's pages describe the import as following a tailnet's "default/fallback resolver behavior" (`docs/design.md`, `docs/profile-management.md`) — so it is meant there, though Tailscale's behaviour with a fallback is a different one |
+| With a connection's names in use, every route the connection reports is imported, `.` included | `routingpolicy/policy.go`, the loop over `EffectiveAcceptAllDNSRoutes()` |
+| A `.` route becomes the resolver's default resolvers; on macOS that is the "global" case: tailmix's resolver becomes the first DNS server of the system and every per-zone file is removed | `dns/service.go:127`, `dns/service_darwin.go` (`global := …`), Tailscale's `net/dns/manager_darwin.go:62` |
+| Seen on one Mac, 2026-12-02: two connections; one tailnet sends no override, two fallback resolvers and 75 zones, the other sends zones only. `scutil --dns`: resolver #1 is tailmix without a domain, the network's own DNS server second; `/etc/resolver` is empty. Asked directly with `dig`, tailmix's resolver answered an ordinary name in 15 ms, the router in 8 ms (two servers compared — not the system's own lookup path). Tailscale's status for that connection: "no resolvers configured, system default will be used" | `scutil --dns`, `tailmix dns routes list`, `tailmix ts --profile <name> dns status` |
+
+What it costs: every lookup takes a detour through a service that runs as root; when tailmix cannot answer, every
+name on the Mac is gone, not only the tailnets'; names that only the local network's DNS server knows are asked
+at the tailnet's resolvers, which do not know them (expected from the design, not tried); and a tailnet's fallback
+resolvers see every lookup of the Mac although its admin did not ask for that.
+
+What it gives, and what goes with the change: today the local network's DNS server sees none of the Mac's lookups.
+Afterwards it sees every name that is not a tailnet's — as on any Mac without tailmix, and as with Tailscale's own
+client. Whoever wants the tailnet's resolvers for everything switches that on (below).
+
+## Decided
+
+- **An override that a tailnet's admin ordered is honoured** (the fork's owner, 2026-12-02). tailmix keeps importing
+  it; this plan changes only the fallback.
+
+## The goal
+
+A tailnet is asked for exactly what its admin made it responsible for: its own names and its routed zones. Every
+other name stays with the Mac's own DNS, unless
+
+1. the tailnet's admin ordered an override, or
+2. the person chose a connection for all other names, or
+3. an exit node is selected (the exit node's connection answers what no other route covers — as today).
+
+Not a goal: changing which zones a tailnet may claim (one that routes a whole top-level domain still gets all of
+it — that is its admin's order), or the order of the three tiers (explicit choice, import, automatic).
+
+## Options
+
+| | What | For | Against |
+|---|---|---|---|
+| A | Drop the fallback: no route is made from it | five lines | the fallback can no longer be chosen where it is wanted — for example to keep lookups away from a hotel network's DNS server |
+| **A′ (proposed)** | Report the fallback as its own source and never import it. The explicit choice already exists: a binding of `.` to a connection (`tailmix dns routes bind --profile <p> .`), the top tier. The app gets one menu item that sets and removes that binding | no new field in state or API, so no trouble between app and service of different versions; the choice also settles two tailnets that both order an override | an override cannot be switched off per connection (not wanted — "Decided"); a binding stays when its connection is off (below) |
+| B | As A′, plus a new per-connection setting with three values (follow / use / skip) | an override can be declined | new state and API field: today's service refuses a request with an unknown field (`controlapi/server.go:489`), an older service drops the field from the state at its next save (`state/jsonstore.go`); "use" duplicates the binding and can contradict it. This was the first draft; the review took it apart |
+| C | Never import a route for every name | simplest rule | drops an admin's override silently — against "Decided" |
+| D | Leave tailmix; remove the fallback resolvers in the tailnet | no code | a change for every device of that tailnet; tailmix does the same with the next tailnet |
+
+## The design (option A′)
+
+### Service
+
+1. `profile/tsnetengine.go`: the route `.` gets source `default` when it comes from `DNS.Resolvers` and the new
+   source `fallback` when it comes from `DNS.FallbackResolvers`. Both stay in the list of available routes. The
+   mapping moves into a small pure function so that it can be tested without a netmap.
+2. `routingpolicy/policy.go`: the import under "names in use" skips a route with source `fallback`. It is skipped
+   before it becomes a candidate — it must not appear in the imported tier as an inactive entry, because an entry
+   there overrides the automatic tier whether it is active or not (`dnsOverride`, `policy.go:573`).
+   `dnsSourcePriority` names `fallback` explicitly.
+3. Nothing else: a binding of `.` already takes whatever `.` route the connection offers, of any source
+   (`coveringDNSRoute`). No state field, no API field, nothing to migrate — imports are computed from the live
+   settings at every start.
+
+| The tailnet sends | no binding | `.` bound to this connection |
+|---|---|---|
+| nothing for other names | other names stay with the system | binding waits (`dns_route_not_advertised`) and, as the top tier, keeps every other connection's `.` out |
+| a fallback | **stays with the system** (today: every name goes to the fallback) | every name goes to the fallback — today's behaviour, chosen |
+| an override | every name goes to the override (as today) | the same; needed only to pick one of two |
+| an override, and a second connection orders one too | neither is used (`ambiguous_route`, as today) | this connection's is used |
+
+### The exit node
+
+| Case | Today | After |
+|---|---|---|
+| Exit node selected; the same or another connection sends only a fallback | the imported fallback takes the place of the exit node's DNS: other names are answered by the fallback resolvers of whichever connection sent them | the exit node's connection answers other names through its own resolver, which applies Tailscale's exit-node rules — the fallback included where Tailscale uses it (`profile/tsnetengine.go`, `QueryDNS`) |
+| Exit node selected; another connection orders an override, or `.` is bound elsewhere | that connection's resolvers answer; the exit node's DNS is off | unchanged — the tier order is not part of this plan. Listed so that nobody is surprised |
+| Exit node selected; two connections order an override | no default at all: other names go to the system although an exit node is on | unchanged, and shown in the app as a conflict to settle with the menu item |
+| `.` is bound to a connection that is then switched off | the binding keeps its place: no connection answers other names, an exit node's included, until the binding is removed | unchanged — a binding is an explicit reservation. New is only that the menu item makes bindings common, so the app says on the item of every other connection which connection holds the choice |
+
+The first row is a fix that comes with the change and gets its own test.
+
+### App
+
+One item in a connection's menu, below "Use This Tailnet's Names". Working title: **"Look Up Everything Through
+This Tailnet"**, with a second line like its neighbours have — "Asked for by the tailnet's admin", or "Off: your
+network's own DNS answers other names" (the wording is the owner's to settle).
+
+| What the service reports for the connection | The item |
+|---|---|
+| no `.` route offered (also every WireGuard connection) | not shown |
+| a fallback, no binding | off; a click binds `.` to the connection |
+| `.` bound to this connection | on; a click removes the binding |
+| an override, in use | on, not clickable, with the line "set by this tailnet's admin" |
+| an override or a choice, but another connection's is in use, or two compete | off, with a line naming the other connection; a click moves the binding to this one (a binding has one owner — the service refuses a second, `dns_route_binding_conflict`, unless it is told to replace; `cmd/tailmixd/policyapi.go`) |
+| names not in use for the connection, or switched off by the network location | not clickable, with the reason |
+
+The checkmark shows the choice, the line below shows what is in effect — so a choice that is not in effect can
+still be seen and undone. Switching it, in either direction, runs through the app's safety check
+(`perform(checksInternet: true)`; the names item checks only when switched on). The item appears only with a
+service that reports the source `fallback`; with an older service the app cannot tell an order from a fallback and
+shows nothing (the service's version is known to the app).
+
+"Add Connection" stays as it is. **"Remove Connection" removes the connection's `.` binding first:** the service
+keeps a binding of a removed connection — it would hold the place, and come back to life with a connection added
+later under the same name (`supervisor.go:1195`) — and refuses to delete a connection's data while a binding points
+at it (`profile_has_bindings`, `supervisor.go:1394`).
+
+### What else changes when the route for every name goes
+
+| What | Today | After | Source |
+|---|---|---|---|
+| The system's configuration (macOS) | "global": one entry in the system's DNS, no files | "split": one file per zone under `/etc/resolver` (on the Mac above 334: 2 name suffixes, 332 routed zones, of them 322 reverse zones), tailmix is asked for those only | `net/dns/manager.go:453`, `manager_darwin.go:110` |
+| Programs that read `/etc/resolv.conf` themselves — `dig`, `host`, `nslookup`, software with its own resolver | the file lists tailmix alone (read on the Mac above), so they find tailnet names | the file lists the network's server; they find tailnet names only when told to ask tailmix. The system's own lookups — browsers, `ssh`, `curl` — are not affected (expected; 6a shows it) | `/etc/resolv.conf`, `man dig` |
+| A device shared in from another tailnet, with a name outside the connection's own suffix | dropped: the name falls under the other connection's `.` | answered | `cmd/tailmixd/main.go:806` |
+| A configured search domain that only `.` covered | installed | waits (`no_active_route`) — none configured on the Mac above | `routingpolicy/policy.go:377` |
+| A public name that is an alias of a tailnet name | tailmix follows the alias to the address in use | the system's resolver answers; the alias is not followed | `dns/forwarder.go:288` |
+| Reverse lookup of an address tailmix gives a device | always answered | answered only if a tailnet happens to route that reverse zone (H1). The addresses a tailnet itself gives are not answered today either — tailmix keeps records for its own addresses only | `net/dns/config.go:232` (zones come from routes only), `cmd/tailmixd/main.go:781` |
+| Which resolvers see ordinary lookups | the tailnet's fallback resolvers | the local network's DNS server | — |
+
+### Split mode needs care of its own
+
+A Mac whose tailnets send nothing for other names is in split mode **today**, with the released app — it is the
+normal case for a tailnet without fallback resolvers, and upstream's documented mode for macOS
+(`docs/darwin-testing.md`). On the Mac above the service's log shows it applied 3 times out of 142, in a row —
+presumably at a start, while only the connection without a fallback was up — between 2026-12-01 12:26 and
+2026-12-02 00:53: on average about eleven applications of the DNS configuration an hour. Nobody has watched
+lookups while it was on. Five things the review found in it, independent of the change above and in this order of worth:
+
+| | What | Change |
+|---|---|---|
+| H1 | Reverse lookups of tailmix's own address pool work only by the accident of a tailnet routing that zone | tailmix adds the reverse zones of its own pools as local zones; test |
+| H2 | Tailscale's configurator writes every zone file again at every update of any connection, changed or not (`net/dns/manager.go`, `setLocked`, calls the system part without comparing; `dns/service_os.go:108` neither) — a few hundred writes each time | measured first (below). If lookups stall around the rewrites: the macOS wrapper skips a configuration equal to the last one it applied successfully; test |
+| H3 | A file that already exists under `/etc/resolver` for a zone a tailnet routes is overwritten, and later removed as tailmix's own (`net/dns/manager_darwin.go`, `SetDNS` and `removeResolverFiles`) | the wrapper leaves such a zone to the existing file and reports it; test with a temporary directory |
+| H4 | A zone whose name cannot be a file name (a slash in it) makes the whole configuration fail half-way — the system's entry is already removed, some files are written — so one login server can break the names of every connection. Only in split mode (`manager_darwin.go:110`, `isValidResolverFileName`) | such a route is left out before the manager sees it and listed with a reason; test |
+| H5 | 322 of the 334 files on the Mac above are reverse zones without a resolver. tailmix can answer them with nothing but "no such name", unless one of its own addresses lies in them | if 6a shows that the number of files matters: write one file for a parent zone when a tailnet sends all 256 zones below it (nothing is lost; 334 become 79 on the Mac above). Not proposed: leaving those zones out altogether — reverse lookups of tailnet addresses would then go to the local network's server |
+
+## How it is checked
+
+| Step | What | Where |
+|---|---|---|
+| 1 | Policy: both tables above row by row; a disabled and a signed-out connection; names switched off by location; a shared-in name; a search domain that loses its cover; an excluded fallback does not touch the exit node's entry | `routingpolicy/policy_test.go` (the three tests that pin source `default` are adjusted: `policy_test.go:123`, `:165`, `cmd/tailmixd/main_test.go:695`) |
+| 2 | The source of `.`: override → `default`, fallback → `fallback`, both → `default`, none → no route | the pure function of step 1 of the design |
+| 3 | macOS: the existing tests that compile global and split (`dns/service_darwin_test.go:43`, `:185`) extended: a few hundred zones, global → split → global, H1–H5. They redirect only the wrapper's own file to a temporary directory; Tailscale's per-zone writing has no such seam (`resolverDir` is fixed inside its package) and is not run by them | `dns/service_darwin_test.go` |
+| 4 | Other systems: the resolver configuration of this plan fed into Tailscale's manager with a stand-in for the system part, once per kind of backend (zones supported / not; base resolvers present / empty / unreadable) | new test beside `dns/service_os_test.go` |
+| 5 | The state of step 6a as a test first: `.` bound to a connection that offers none, through the policy and the manager with a stand-in — the expected result is zones only, no default | the tests of steps 1 and 3 |
+| 6 | App: the item's six rows from sample statuses; the preview picture | `TailmixKitTests`, `TAILMIX_MENU_PREVIEW` |
+| **6a** | **Split mode on a real Mac, before any new code runs there.** Today's released service can be put into exactly the state after the change: bind `.` to the connection that offers no resolvers for other names. That binding waits, keeps the other connection's fallback out, and every zone of both tailnets stays. Undo: `tailmix dns routes unbind .` — a local call that needs no DNS. With the recorder running, at a time the Mac's owner picks | the Mac of the fork's owner, on their word |
+| **6b** | The new build on that one Mac, **before it is published** — a release reaches every installed app within a day. The installed app copied aside first; then the new app and "Update Service", with the recorder | the same Mac, on their word |
+| **6c** | The release, only after 6b was good | — |
+| 7 | An override, a fallback, both, and two tailnets, without a real tailnet: Tailscale's own test login server (`tailscale.com/tstest/integration/testcontrol`, in the module cache; it hands a node any DNS settings and asks for no sign-in). In-process for step 2, and behind a test service on its own socket for the list output and the app's item. Whether this repository's copy of `tsnet` joins it is one trial run, not made yet | new test; the test service of `docs/fork.md` |
+| 8 | Optional, if a macOS virtual machine is at hand: the same in tunnel mode there — the real files, a killed service, a restart; and a script that writes a few hundred files of the same shape, to see what macOS does with them without tailmix | — |
+
+**The recorder** (read-only, every few seconds, every sample with its clock time). It asks through the system's
+own path — `dscacheutil -q host` or `dns-sd -G` — because `dig`, `host` and `nslookup` do not use the per-zone
+files (`man dig`, "macOS NOTICE").
+
+- `scutil --dns`: number of resolvers, how many point at tailmix, whether one of them has no domain.
+- `/etc/resolver`: number of files against the number of zones, the seconds until they match, the newest change
+  time (the rewrites of H2); the service's `reconcileError`.
+- Per connection: one tailnet name, one name of a routed domain, one shared-in name where there is one, the
+  reverse lookup of the address the tailnet name gave; a single-label name.
+- One ordinary name, `captive.apple.com`, one name only the local network knows, and one name that cannot be in
+  any cache (a fresh random label below a real domain); each with its time.
+- The same ordinary name asked directly at tailmix's resolver and at the network's server — to see who answers.
+  After the change tailmix is expected to refuse it.
+
+Expected in 6a: tailmix no longer first; every tailnet name and routed domain answers as before; ordinary names
+answer from the network's server; the local name answers; the internet stays.
+
+Two samples of today's state, taken with this recorder on the Mac above (2026-12-02 01:01 and 01:05): ten
+resolvers in the system's list, one of them tailmix, without a domain and first; no file under `/etc/resolver`,
+334 zones in the service; each connection's own name answered, and so the reverse lookup of the address it gave;
+the reverse lookup of the address the tailnet itself gave not; a single-label name not (no search domain is
+configured); an ordinary name asked directly was answered by tailmix and by the network's server alike.
+
+## The way back
+
+Written before the switch, in the order to try. Steps 1–3 need neither DNS nor a download.
+
+| | Step | Works when |
+|---|---|---|
+| 0 | Before 6b: copy the installed app aside (an update replaces it) and note the installed versions of app and service | — |
+| 1 | 6a: `tailmix dns routes unbind .`. After 6b: the menu item on, or `tailmix dns routes bind --profile <p> .` — today's behaviour back, with the old and the new service | the service answers |
+| 2 | The app's main switch off: with no connection up the service asks the system for nothing, and Tailscale's configurator removes its entry and every file it wrote (read in the code, not tried) | the service answers |
+| 3 | Stop the service (administrator password) | — |
+| 4 | If the service died without tidying up: remove the files under `/etc/resolver` that begin with `# Added by tailscaled`, and the system's entry `State:/Network/Service/FF457792-79C0-4A25-8392-D875BBEACCA6/DNS` (`manager_darwin.go:130`) | a terminal, administrator rights |
+| 5 | Start the kept previous app and let it install its own service — it offers the install whenever the installed version differs from its own (`ServiceInstaller.need`), and the service's archive is inside the app | the kept app |
+
+The menu item is **not** a way back in every case: an app older than the service has no item, a connection that
+is reconnecting offers nothing to bind, and a service that does not answer takes no call. "Update Service" runs no
+internet check today (`AppDelegate.swift:1811`); the app gets one after the install, with the same notice as the
+other switches. That check asks two public hosts (`Connectivity.swift`): it sees a dead internet, not dead tailnet
+names — those the recorder watches.
+
+## Other systems
+
+The policy is the same everywhere — no test of the operating system inside it. What the system then does, read
+from Tailscale's code, **not run on a Linux host**:
+
+| Backend | After the change |
+|---|---|
+| systemd-resolved; NetworkManager with dnsmasq or resolved | zones only — the goal is met |
+| plain `/etc/resolv.conf`, resolvconf, openresolv, NetworkManager otherwise | no per-zone DNS: tailmix stays the resolver for everything and hands other names to the host's own resolvers instead of the tailnet's fallback. The detour stays, the foreign resolver goes |
+| any of the second row, on a host whose own DNS configuration is empty or unreadable | tailmix does not take DNS over, and tailnet names stop resolving where the fallback made them work. The binding of `.` restores it |
+
+Step 4 covers these cases as tests, and with them one more: Tailscale's guard against a resolver asking itself
+knows Tailscale's own address, not the one tailmix puts in its place (`net/dns/direct.go`, `GetBaseConfig`;
+`dns/service_os.go:24`), so tailmix's address is taken out of a host's saved configuration before it is used. This
+fork publishes no Linux build.
+
+## Mixed versions
+
+| App | Service | Result |
+|---|---|---|
+| new | old | no item (the service does not report `fallback`); everything as today |
+| old | new | the fallback is no longer used; no item — the command line sets the binding. The release notes say so |
+| service back to an older one | | the fallback is imported again; a binding made in between stays valid |
+
+## Rollout
+
+1. 6a first — it needs no new code and decides H2 and H5.
+2. Commits in this order, each with its tests: source and policy; H1, H3, H4 (H2 and H5 as 6a decided); app; docs
+   (`README.md` › DNS, the app's page, `docs/design.md`, `docs/profile-management.md` and `docs/architecture.md`
+   where they say "default/fallback", `docs/fork.md`: the bullet under "How one Mac is in several tailnets" and the
+   entry under "Known limits").
+3. 6b on the one Mac, then the release as `docs/fork.md` describes (6c). The notes say: a tailnet's fallback
+   resolvers no longer answer every name; where the switch is; that the local network's DNS server sees ordinary
+   lookups again; that `dig` and its kind no longer find tailnet names by themselves.
+4. The source split and the policy line are small enough to offer upstream as one change. Upstream's pages
+   describe the present behaviour as meant, so it would be a proposal to change intent, not a bug fix; whether to
+   make it is the owner's decision.
+
+## What is not known
+
+- How macOS behaves with a few hundred files under `/etc/resolver`, how fast it picks up a change, and whether
+  rewriting unchanged files disturbs lookups — 6a measures it.
+- Whether macOS follows a public alias to a tailnet name across the per-zone resolvers, and whether it skips a
+  first resolver that does not answer.
+- What an override looks like in practice; no tailnet at hand sends one (step 7 makes one).
+- Whether a tailnet on Tailscale's own login server sends reverse zones as the two read here do.
+- Networks with a login page, and networks that block outside DNS: split mode should behave better there (today
+  the check for the login page goes to outside resolvers). Not tried.
+- Whether a name that only the local network's DNS server knows fails today: the one tried (the reverse name of
+  the gateway) is unknown to that server too.
+
+## What the review changed
+
+| Finding | From | Checked at | Result |
+|---|---|---|---|
+| The choice already exists as a binding of `.`; a new setting is not needed and breaks between versions | A, B | `policy.go` (bindings loop, `coveringDNSRoute`), `controlapi/server.go:489`, `state/jsonstore.go` | option A′ replaces the first draft's three-valued setting |
+| Split mode can be seen today, with released code, before the release | B | bindings loop, `main.go:820`, `dns/service.go:127`, the command line's help | step 6a; the first draft made the first split run coincide with the service update |
+| `dig` does not see per-zone DNS | B | `man dig` | the recorder asks through the system's path |
+| The menu item is not a way back in every case | A, B | `net/dns/manager.go` (`setLocked`), `AppDelegate.swift:1811`, `ServiceInstaller.swift` | the ladder above; an internet check after "Update Service" |
+| An imported `.` — also an inactive one — switches the exit node's DNS off | A, B | `policy.go:359`, `:573`, `main.go:838` | the exit-node table; excluded fallbacks never enter the imported tier |
+| Every zone file is rewritten at every update | B | `net/dns/manager.go` (`setLocked`), `dns/service_os.go:108`, `manager_darwin.go:110` | H2, measured in 6a |
+| An existing zone file is overwritten | A | `manager_darwin.go` (`SetDNS`, `removeResolverFiles`) | H3 |
+| Reverse lookups of tailmix's own addresses depend on a tailnet's zones | B | `net/dns/config.go:232`, `dns/service.go:107` | H1 |
+| Search domains, shared-in names and aliases change with the route | A, B | `policy.go:377`, `main.go:806`, `forwarder.go:288` | the table "What else changes" |
+| Linux: some backends cannot do zones; a host without own resolvers loses tailnet names | A, B | `net/dns/manager.go:453`–`505` | "Other systems", step 4 |
+| A checkbox that shows the effect cannot be switched in some states | A, B, C | — | the checkmark shows the choice, the line the effect |
+| A fallback, an override and two tailnets can be made without a real tailnet | C | `tstest/integration/testcontrol/testcontrol.go:59`, `:63` | step 7; the first draft said an override could only be unit-tested |
+| A new service is tried on one Mac before it is published | C | `docs/fork.md` › Develop | 6b before 6c |
+| Split mode has been applied on the Mac before | C | the service's log: 3 of 142 | "never seen running" corrected to "never watched" |
+| Programs that read `/etc/resolv.conf` lose tailnet names | C | `/etc/resolv.conf` on the Mac | the table "What else changes", the release notes |
+| Most zone files are reverse zones that can answer nothing | C | `cmd/tailmixd/main.go:781`, the recorder's sample | H5 |
+| A zone name that is no file name breaks every connection's names | C | `manager_darwin.go:110`, `:209` | H4 |
+| A binding outlives its connection | C | `supervisor.go:1195`, `:1394` | "Remove Connection" removes it first |
+| Upstream's pages call the present behaviour intended | C | `docs/design.md:179`, `docs/profile-management.md:340` | the problem table; the note on offering it upstream |
+
+A = the reviewer of another vendor, B and C = the two Claude reviewers. Not taken over: limiting the change to
+macOS (A; B argued against it — no system test inside the policy, covered by step 4 instead), letting the exit
+node win over an imported override (B; it changes the order of the tiers, outside this plan), a spare Mac before
+the owner's (A, C; step 8 if one exists, otherwise 6a with the way back ready), and leaving reverse zones out
+altogether (C; H5 says why not).
