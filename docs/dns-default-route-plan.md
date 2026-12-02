@@ -114,6 +114,19 @@ keeps a binding of a removed connection — it would hold the place, and come ba
 later under the same name (`supervisor.go:1195`) — and refuses to delete a connection's data while a binding points
 at it (`profile_has_bindings`, `supervisor.go:1394`).
 
+### All traffic through a connection
+
+Asked for by the fork's owner (2026-12-02): to say per connection, by hand, "all traffic goes through this
+connection" — for a stay in a country where that is wanted.
+
+| | |
+|---|---|
+| What that is | an exit node: a device in the tailnet through which the Mac's traffic leaves into the internet. The service, the command line (`tailmix exit-node`) and the app (the row "Exit Node") have it; one exit node for the whole Mac, chosen by hand |
+| What it needs | a device in that tailnet that offers itself as an exit node, approved by the tailnet's policy. A connection alone leads nowhere. On the Mac above neither tailnet offers one (`tailmix exit-node list`: none, read 2026-12-02) |
+| Lookups | follow the exit node's connection (the table above). Today another connection's fallback displaces them: by the code they would then be asked from the Mac itself, past the exit node — not tried. The first row of the table above fixes that, so this plan comes before an exit node is relied on |
+| Added to the app | in a connection's menu: "Send All Traffic Through This Tailnet", shown when the connection offers an exit node — a switch when it offers one, a choice when it offers several; the item of every other connection says which one holds it. It uses the call the "Exit Node" row uses; that row stays |
+| Not known | whether a tailnet connection gets through in a network that hinders such connections (a relay over HTTPS exists for that; not tried) |
+
 ### What else changes when the route for every name goes
 
 | What | Today | After | Source |
