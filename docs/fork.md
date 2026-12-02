@@ -87,8 +87,15 @@ peer a local address from `100.127.0.0/16` and rewrites packets; the tailnet's D
 
 - **A peer is reached by its tailnet DNS name, not by its tailnet address.** Configuration on the Mac that names a
   `100.64.x` address stops working under tailmix. Addresses behind a subnet router are not rewritten.
-- As soon as a connection runs, tailmix's resolver (`100.127.0.53`) is the first DNS server of macOS. A tailmix
-  that cannot answer takes every name on the Mac with it; that is what the safety check guards.
+- **Which names tailmix answers depends on the tailnets.** By design it is asked only for the names of its tailnets
+  and for the domains they send to it (`dns/service_darwin.go`; read in the code, not seen on a Mac). When a
+  connection whose names are in use brings a default resolver — "global nameservers" in the tailnet's settings —
+  tailmix has a route for every name (`.` in `tailmix dns routes list`), its resolver (`100.127.0.53`) is the
+  Mac's first DNS server and **every lookup goes through it**: tailnet names are answered locally, routed domains
+  are forwarded into their tailnet, everything else goes to the tailnet's resolvers; the network's own DNS server
+  comes second. Seen 2026-12-01 on a Mac with such a connection: an ordinary name took 15 ms through tailmix, 8 ms
+  from the router. A tailmix that cannot answer then takes every name on the Mac with it; that is what the safety
+  check guards. The Tailscale app does the same with such a tailnet.
 - The same route offered by two tailnets is used by neither until one is pinned (`tailmix routes bind`).
 - On and off is kept across a restart of the Mac. `pkill -f tailscaled` does not stop the service (its name is
   `tailmixd`); the way to stop it is the switch in the app's header or `sudo tailmix down`.
