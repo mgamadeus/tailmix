@@ -895,11 +895,19 @@ func tunDNSLiveConfig(st state.State, statuses []tailmixprofile.Status, leases [
 	for _, domain := range policy.Search.Installed {
 		searchDomains = append(searchDomains, domain.Domain)
 	}
+	var pools []netip.Prefix
+	for _, raw := range []string{st.SyntheticPool, st.SyntheticPoolV6} {
+		if pool, err := netip.ParsePrefix(raw); err == nil {
+			pools = append(pools, pool.Masked())
+		}
+	}
 	return tailmixdns.LiveConfig{
 		Domains:       domains,
 		Records:       records,
 		Routes:        routes,
 		SearchDomains: searchDomains,
+
+		EffectivePools: pools,
 	}, nil
 }
 

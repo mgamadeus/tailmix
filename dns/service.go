@@ -31,6 +31,8 @@ type LiveConfig struct {
 	Records       []Record
 	Routes        []Route
 	SearchDomains []string
+	// EffectivePools are the address pools Records' addresses come from.
+	EffectivePools []netip.Prefix
 }
 
 type ServiceConfig struct {
@@ -41,6 +43,8 @@ type ServiceConfig struct {
 	Routes        []Route
 	SearchDomains []string
 	Logf          logger.Logf
+	// EffectivePools are the address pools Records' addresses come from.
+	EffectivePools []netip.Prefix
 }
 
 type Service interface {
@@ -142,6 +146,19 @@ func configForService(cfg ServiceConfig) (tailscaledns.Config, error) {
 		}
 		routes[suffix] = cloneDNSResolvers(route.Resolvers)
 	}
+	// Reverse lookups of effective addresses are answered from hosts, but
+	// under split DNS the OS asks only for routed zones. Serve the reverse
+	// zones of a pool in use, rather than rely on a tailnet routing them.
+	for _, pool := range cfg.EffectivePools {
+		if !poolHasHost(pool, hosts) {
+			continue
+		}
+		for _, zone := range reverseZones(pool) {
+			if _, ok := routes[zone]; !ok {
+				routes[zone] = nil
+			}
+		}
+	}
 	searchDomains := make([]dnsname.FQDN, 0, len(cfg.SearchDomains))
 	seenSearch := map[dnsname.FQDN]bool{}
 	for _, raw := range cfg.SearchDomains {
@@ -162,6 +179,57 @@ func configForService(cfg ServiceConfig) (tailscaledns.Config, error) {
 		Routes:           routes,
 		SearchDomains:    searchDomains,
 	}, nil
+}
+
+func poolHasHost(pool netip.Prefix, hosts map[dnsname.FQDN][]netip.Addr) bool {
+	for _, addrs := range hosts {
+		for _, addr := range addrs {
+			if pool.Contains(addr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reverseZones returns the reverse-lookup zones that together cover exactly
+// pool. A reverse zone ends on an octet (IPv4) or nibble (IPv6) boundary, so a
+// prefix that ends inside a label needs one zone per value of that label.
+func reverseZones(pool netip.Prefix) []dnsname.FQDN {
+	if !pool.IsValid() || pool.Bits() == 0 {
+		return nil
+	}
+	pool = pool.Masked()
+	labelBits, suffix := 8, "in-addr.arpa."
+	if pool.Addr().Is6() {
+		labelBits, suffix = 4, "ip6.arpa."
+	}
+	labels := (pool.Bits() + labelBits - 1) / labelBits
+	raw := pool.Addr().AsSlice()
+	label := func(i int) byte {
+		if labelBits == 8 {
+			return raw[i]
+		}
+		return raw[i/2] >> (4 * (1 - i%2)) & 0xf
+	}
+	zones := make([]dnsname.FQDN, 0, 1<<(labels*labelBits-pool.Bits()))
+	for last := range cap(zones) {
+		var name strings.Builder
+		for i := labels - 1; i >= 0; i-- {
+			value := int(label(i))
+			if i == labels-1 {
+				value |= last
+			}
+			if labelBits == 8 {
+				fmt.Fprintf(&name, "%d.", value)
+			} else {
+				fmt.Fprintf(&name, "%x.", value)
+			}
+		}
+		name.WriteString(suffix)
+		zones = append(zones, dnsname.FQDN(name.String()))
+	}
+	return zones
 }
 
 func containsAddr(addrs []netip.Addr, want netip.Addr) bool {

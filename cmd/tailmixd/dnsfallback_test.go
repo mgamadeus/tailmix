@@ -139,3 +139,20 @@ func TestTUNPlanWaitingRootBindingLeavesZonesOnly(t *testing.T) {
 	}
 	requireTailnetZones(t, plan.DNSConfig.Routes)
 }
+
+func TestTUNPlanPassesEffectivePoolsToDNS(t *testing.T) {
+	plan, err := buildTUNPlan(fallbackTestState(), fallbackTestStatuses(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("10.250.0.0/16"), netip.MustParsePrefix("fd6d:6e65:7400::/120")}
+	if len(plan.DNSConfig.EffectivePools) != 2 ||
+		plan.DNSConfig.EffectivePools[0] != want[0] || plan.DNSConfig.EffectivePools[1] != want[1] {
+		t.Fatalf("effective pools for DNS = %v, want %v", plan.DNSConfig.EffectivePools, want)
+	}
+	for _, record := range plan.Records {
+		if !want[0].Contains(record.EffectiveIP) && !want[1].Contains(record.EffectiveIP) {
+			t.Fatalf("record %+v is outside the pools whose reverse zones are served", record)
+		}
+	}
+}

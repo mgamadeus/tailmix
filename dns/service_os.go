@@ -111,6 +111,8 @@ func (s *osService) ConfigureFull(cfg LiveConfig) error {
 		Records:       cfg.Records,
 		Routes:        cfg.Routes,
 		SearchDomains: cfg.SearchDomains,
+
+		EffectivePools: cfg.EffectivePools,
 	})
 	if err != nil {
 		return err
