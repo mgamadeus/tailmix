@@ -27,19 +27,15 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin_dir/TailmixMenu" "$app/Contents/MacOS/TailmixMenu"
 sed "s|@VERSION@|$version|g" Resources/Info.plist > "$app/Contents/Info.plist"
 
-# Render the icon and pack it at every size macOS asks for.
-iconset=$(mktemp -d "${TMPDIR:-/tmp}/tailmix-icon.XXXXXX")/AppIcon.iconset
-mkdir "$iconset"
-swift scripts/make-icon.swift "$iconset/icon_512x512@2x.png"
-for size in 16 32 128 256 512; do
-	sips -z "$size" "$size" "$iconset/icon_512x512@2x.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-	double=$((size * 2))
-	if [ "$double" -lt 1024 ]; then
-		sips -z "$double" "$double" "$iconset/icon_512x512@2x.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-	fi
-done
-iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$iconset"
-rm -r "$(dirname "$iconset")"
+# Compile the Icon Composer document: Assets.car (CFBundleIconName) for macOS 26 and later, which draw the
+# icon's shape themselves, and AppIcon.icns (CFBundleIconFile) for older systems. A hand-made .icns with its own
+# tile is shown small on a grey plate since macOS 26. The deployment target is Info.plist's LSMinimumSystemVersion.
+min_macos=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Resources/Info.plist)
+icon_out=$(mktemp -d "${TMPDIR:-/tmp}/tailmix-icon.XXXXXX")
+xcrun actool Resources/AppIcon.icon --compile "$icon_out" --app-icon AppIcon --platform macosx \
+	--minimum-deployment-target "$min_macos" --output-partial-info-plist "$icon_out/partial.plist" >/dev/null
+cp "$icon_out/Assets.car" "$icon_out/AppIcon.icns" "$app/Contents/Resources/"
+rm -r "$icon_out"
 # With SERVICE_ARCHIVE and SERVICE_VERSION the app carries the tailmix service
 # (tailmix, tailmixd, the installer) and installs or updates it from its menu.
 # SERVICE_ARCHIVE names one archive, or one per architecture separated by ':'.

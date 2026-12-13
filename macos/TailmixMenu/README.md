@@ -139,9 +139,10 @@ At the very first start a window leads through three steps: install the
 service, disconnect another Tailscale client if one is connected, add the
 first connection.
 
-The menu bar icon has four states that differ in shape: thin and pale while
-nothing is connected, solid when a connection is on, with the number from two
-connections, and with an amber dot when a connection needs a sign-in or has a
+The menu bar icon is three lines that run into one node. Its four states differ
+in shape: thin lines short of a hollow ring, pale, while nothing is connected;
+solid lines into a solid node when a connection is on; with the number from two
+connections; and with an amber dot when a connection needs a sign-in or has a
 problem.
 
 The app posts one notification when a key is about to expire and one when it
@@ -157,7 +158,9 @@ connection's devices each time that connection's menu opens.
 - macOS 13 or newer
 - the tailmix service: an app from a release or from `scripts/local-build.sh` carries it and installs it at
   its first start; an app built with `make macos-app` alone does not (install the service as the main README says)
-- Swift 5.9 or newer, from Xcode or the Command Line Tools, to build it
+- Xcode 26 or newer to build it (Swift, and `actool` for the app icon in
+  `Resources/AppIcon.icon`, an Icon Composer document); the tests need only the
+  Command Line Tools
 
 ## Build and install
 

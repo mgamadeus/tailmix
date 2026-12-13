@@ -121,8 +121,19 @@ peer a local address from `100.127.0.0/16` and rewrites packets; the tailnet's D
 
 ## Develop
 
-Go as `go.mod` names it (the build fetches the toolchain), Xcode or the Command Line Tools for the app (a universal
-build needs Xcode), `gh` for releases.
+Go as `go.mod` names it (the build fetches the toolchain), Xcode 26 or later for the app, `gh` for releases. The
+Command Line Tools alone run `make macos-app-test` but cannot build the app: `build-app.sh` compiles the app icon
+with Xcode's `actool`.
+
+**The icons** (set "Bündel", chosen by the fork's owner on 2026-12-13): three lines that run into one node. The app
+icon is the Icon Composer document `macos/TailmixMenu/Resources/AppIcon.icon`; `build-app.sh` compiles it with
+`xcrun actool` (deployment target = `LSMinimumSystemVersion` of `Info.plist`) into `Assets.car`, named by
+`CFBundleIconName`, which macOS 26 and later draw with their own shape and glass, and `AppIcon.icns`, named by
+`CFBundleIconFile`, for older systems. A hand-made `.icns` with its own tile, as the app had before, is shown small
+on a grey plate since macOS 26. Change the icon in Icon Composer (Xcode › Open Developer Tool), not as pictures.
+The menu bar glyph is drawn by code: `BundleGlyph.swift` (the drawing, 16-point box) and `StatusGlyph.swift` (the
+four states, the number, the amber dot). Its geometry is that of the app icon; look at the preview's `-icon.png`
+after a change.
 
 | To | Run | Note |
 |---|---|---|

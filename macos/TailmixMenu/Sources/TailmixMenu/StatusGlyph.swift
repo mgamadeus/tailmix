@@ -2,9 +2,10 @@
 import AppKit
 import TailmixKit
 
-/// Draws the single menu bar icon: two strands that cross, for several
-/// tailnets through one client. Its four states differ in shape: thin when
-/// nothing is connected, solid when something is, with the number of
+/// Draws the single menu bar icon: three lines that run into one node, for
+/// several tailnets through one client (`BundleGlyph`). Its four states differ
+/// in shape: thin lines short of a hollow ring when nothing is connected,
+/// solid lines into a solid node when something is, with the number of
 /// connections from two, and with a dot when a connection needs the user.
 enum StatusGlyph {
     static let height: CGFloat = 18
@@ -14,19 +15,19 @@ enum StatusGlyph {
 
     static func image(_ glyph: MenuBarGlyph, appearance: NSAppearance) -> NSImage {
         var count = 0
-        var lineWidth: CGFloat = 1.6
         var hasDot = false
         switch glyph {
-        case .unavailable, .off: lineWidth = 1.0
+        case .unavailable, .off: break
         case .connected(let connected): count = connected
         case .attention(let connected):
             count = connected
             hasDot = true
-            lineWidth = connected == 0 ? 1.0 : 1.6
         }
+        let connected = count > 0
         let number = count >= 2 ? NSAttributedString(string: String(count), attributes: [.font: numberFont]) : nil
         let numberWidth = number.map { ceil($0.size().width) + 2 } ?? 0
-        let dotWidth: CGFloat = hasDot ? dotDiameter / 2 + 1 : 0
+        // Beside a number the dot moves further out, so its clear ring stays off the digit.
+        let dotWidth: CGFloat = hasDot ? (number == nil ? 4 : 6) : 0
         let size = NSSize(width: glyphSize + numberWidth + dotWidth, height: height)
         // The dot is amber, so the picture cannot be a template then; its
         // other colour is resolved against the menu bar's appearance.
@@ -40,8 +41,15 @@ enum StatusGlyph {
         }
         let image = NSImage(size: size, flipped: false) { _ in
             let origin = NSPoint(x: 0, y: (height - glyphSize) / 2)
-            ink.setStroke()
-            strands(at: origin, lineWidth: lineWidth).stroke()
+            // labelColor is translucent: drawn opaque in one layer, the node
+            // and the line under it do not show darker where they overlap.
+            let context = NSGraphicsContext.current?.cgContext
+            context?.setAlpha(ink.alphaComponent)
+            context?.beginTransparencyLayer(auxiliaryInfo: nil)
+            ink.withAlphaComponent(1).set()
+            BundleGlyph.draw(at: origin, connected: connected)
+            context?.endTransparencyLayer()
+            context?.setAlpha(1)
             if let number {
                 let text = NSMutableAttributedString(attributedString: number)
                 text.addAttribute(.foregroundColor, value: ink, range: NSRange(location: 0, length: text.length))
@@ -49,7 +57,7 @@ enum StatusGlyph {
             }
             if hasDot {
                 let dot = NSRect(x: size.width - dotDiameter, y: height - dotDiameter - 1, width: dotDiameter, height: dotDiameter)
-                // A clear ring keeps the dot apart from the strands under it.
+                // A clear ring keeps the dot apart from the lines under it.
                 NSGraphicsContext.current?.cgContext.setBlendMode(.clear)
                 NSBezierPath(ovalIn: dot.insetBy(dx: -1.2, dy: -1.2)).fill()
                 NSGraphicsContext.current?.cgContext.setBlendMode(.normal)
@@ -61,25 +69,6 @@ enum StatusGlyph {
         image.isTemplate = !hasDot
         image.accessibilityDescription = description(glyph)
         return image
-    }
-
-    /// Two S-curves that cross in the middle and two short ends, in a
-    /// 16-point box.
-    private static func strands(at origin: NSPoint, lineWidth: CGFloat) -> NSBezierPath {
-        func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: origin.x + x, y: origin.y + y) }
-        let path = NSBezierPath()
-        path.move(to: point(2, 11))
-        path.curve(to: point(14, 5), controlPoint1: point(6, 11), controlPoint2: point(10, 5))
-        path.move(to: point(2, 5))
-        path.curve(to: point(14, 11), controlPoint1: point(6, 5), controlPoint2: point(10, 11))
-        path.move(to: point(2, 8))
-        path.line(to: point(4.2, 8))
-        path.move(to: point(11.8, 8))
-        path.line(to: point(14, 8))
-        path.lineWidth = lineWidth
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        return path
     }
 
     static func description(_ glyph: MenuBarGlyph) -> String {
