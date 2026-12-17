@@ -419,12 +419,14 @@ As of 2026-12-02, all on one Mac (Apple silicon, macOS 27.2.1).
   tailmix set none, and on a Mac without a fixed host name (`scutil --get HostName`: not set) the system's name
   depends on the network it is in. Seen twice on 2026-12-02: at one restart of the service the device was renamed
   to the Mac's local host name in every tailnet, at the next, in another network (`hostname`: `Mac.localdomain`),
-  back to `mac`; each time the name before stopped resolving for the other devices. **Changed on the branch,
-  not released, tried on no Mac:** on macOS the service reads the set host name, else the local host name
+  back to `mac`; each time the name before stopped resolving for the other devices. **Changed in
+  `v0.2.0-dev.115` (released 2026-12-17):** on macOS the service reads the set host name, else the local host name
   (`scutil --get LocalHostName`, which did not change between the networks), once at its start, and every
   connection reports that one (`cmd/tailmixd/devicename_darwin.go`; a node against Tailscale's test login server
   reports the name it is given). A hostname set for one connection (`tailmix ts -p <profile> set --hostname`)
   still wins. With the update a device whose name came from the network is renamed once more, then keeps it.
+  Read on 2026-12-17 on the Mac that builds: its service, started by launchd, runs `v0.2.0-dev.114` (which has
+  the change) and both connections report the local host name; a rename across networks was not watched.
 - The list under **Devices** and the grey lines under a connection's actions are built on the branch and covered
   by tests of the service's answer and of what the menu holds; on one Mac they were read as text in the real menu
   (2026-12-02), **not looked at**. Tests do
